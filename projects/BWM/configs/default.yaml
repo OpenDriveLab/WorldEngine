@@ -1,5 +1,5 @@
 # Shared defaults for BWM scenario generation.
-# Machine-specific paths should be supplied by the launcher or CLI overrides.
+# Runtime inputs are relative to the WorldEngine repository root.
 
 output_dir: projects/BWM/outputs/${scenario_name}
 log_dir: projects/BWM/logs
@@ -76,7 +76,8 @@ model:
   num_paralell_scenario: 1
   downstream_task: scenario_extrapolation
 
-checkpoint: null
+checkpoint: data/alg_engine/ckpts/nuplan.ckpt
+digitaltwin_data_root: data/sim_engine/assets/navtrain/assets
 
 # BWM temporal settings. SceneFilter temporal fields are intentionally ignored.
 num_history_frames: 4
@@ -85,9 +86,9 @@ num_future_frames: 16
 scenario_builder:
   _target_: nuplan.planning.scenario_builder.nuplan_db.nuplan_scenario_builder.NuPlanScenarioBuilder
   _convert_: all
-  data_root: null
-  map_root: null
-  sensor_root: null
+  data_root: data/raw/nuplan/dataset/nuplan-v1.1/trainval
+  map_root: data/raw/nuplan/dataset/maps
+  sensor_root: data/raw/nuplan/dataset/nuplan-v1.1/sensor_blobs
   db_files: null
   map_version: nuplan-maps-v1.0
   include_cameras: false

@@ -22,6 +22,15 @@ LEGACY_CONFIG_PATH = (
 )
 
 
+RUNTIME_PATH_KEYS = (
+    "checkpoint",
+    "digitaltwin_data_root",
+    "scenario_builder.data_root",
+    "scenario_builder.map_root",
+    "scenario_builder.sensor_root",
+)
+
+
 class ConfigError(ValueError):
     """Raised when BWM configuration composition is invalid."""
 
@@ -39,6 +48,43 @@ def _resolve_path(path: str | Path, repo_root: Path) -> Path:
     if not resolved.is_absolute():
         resolved = repo_root / resolved
     return resolved.resolve()
+
+
+def _anchor_runtime_path(path: str | Path, repo_root: Path) -> Path:
+    """Anchor a runtime path without dereferencing repository symlinks."""
+    anchored = Path(path).expanduser()
+    if not anchored.is_absolute():
+        anchored = repo_root / anchored
+    return anchored.absolute()
+
+
+def _resolve_runtime_paths(cfg: DictConfig, repo_root: Path) -> DictConfig:
+    """Resolve configured runtime inputs after all config layers are merged."""
+    for key in RUNTIME_PATH_KEYS:
+        value = OmegaConf.select(cfg, key)
+        if value:
+            OmegaConf.update(
+                cfg,
+                key,
+                str(_anchor_runtime_path(value, repo_root)),
+                merge=False,
+            )
+    return cfg
+
+
+def validate_runtime_paths(cfg: DictConfig) -> None:
+    """Fail when a required layered runtime input is unset or missing."""
+    missing = []
+    for key in RUNTIME_PATH_KEYS:
+        value = OmegaConf.select(cfg, key)
+        if not value:
+            missing.append(f"{key}=<unset>")
+        elif not Path(str(value)).exists():
+            missing.append(f"{key}={value}")
+    if missing:
+        raise ConfigError(
+            "Missing layered runtime paths: " + ", ".join(missing)
+        )
 
 
 def _load_config_file(path: Path, label: str) -> DictConfig:
@@ -83,8 +129,9 @@ def load_generation_config(
     if not selection:
         raise ConfigError("SceneFilter must define log_names or tokens")
 
+    cfg = OmegaConf.merge(cfg, selection, override_cfg)
     cfg.scene_filter_path = str(scene_filter_path)
-    return OmegaConf.merge(cfg, selection, override_cfg)
+    return _resolve_runtime_paths(cfg, root)
 
 
 def load_entrypoint_config(

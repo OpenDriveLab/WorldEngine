@@ -28,7 +28,12 @@ from nuplan.planning.script.builders.model_builder import build_torch_module_wra
 from nuplan.common.maps.nuplan_map.map_factory import get_maps_api
 from nuplan.database.nuplan_db_orm.nuplandb import NuPlanDB
 from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
-from utils.config_loader import ConfigError, load_entrypoint_config
+from utils.config_loader import (
+    ConfigError,
+    RUNTIME_PATH_KEYS,
+    load_entrypoint_config,
+    validate_runtime_paths,
+)
 
 is_task_type_need_attach = {
     'scenario_copy': False,
@@ -194,7 +199,12 @@ def save_scenario_description(scenario_description, output_dir, filename_prefix)
         print(f"Saved scenario description to {output_file}")
 
 
-def process_database_based_approach(cfg, model, feature_builder):
+def process_database_based_approach(
+    cfg,
+    model,
+    feature_builder,
+    digitaltwin_data_root,
+):
     """Process using direct database access approach."""
     print("Using direct database access for multi-task batched...")
 
@@ -207,8 +217,6 @@ def process_database_based_approach(cfg, model, feature_builder):
         config_tokens = set(scene_filter_cfg.tokens) if scene_filter_cfg.get('tokens') else None
     else:
         config_tokens = set(cfg.tokens) if hasattr(cfg, 'tokens') and cfg.tokens else None
-
-    digitaltwin_data_root = digitaltwin_data_root_dict[cfg.data_type]
 
     # Build (log_name, lidarpc_token) pairs from asset folder names.
     # Folder name format: "{log_name}-{lidarpc_token}"
@@ -228,7 +236,6 @@ def process_database_based_approach(cfg, model, feature_builder):
     # Process each log and token pair
     for log_name, lidarpc_token in zip(log_names, lidarpc_tokens):
     
-        digitaltwin_data_root = digitaltwin_data_root_dict[cfg.data_type]
         digitaltwin_data_folder = os.path.join(digitaltwin_data_root, f"{log_name}-{lidarpc_token}")
         filename_prefix = f"{log_name}-{lidarpc_token}"
         video_scene_dict_path = os.path.join(digitaltwin_data_folder, "video_scene_dict.pkl")
@@ -388,7 +395,7 @@ def generate_valid_scenarios(scene_tensor_wrapper, model, tasks, map_api, data_r
 
 
 
-RUNTIME_CONFIG_KEYS = (
+LEGACY_RUNTIME_CONFIG_KEYS = (
     "checkpoint",
     "scenario_builder.data_root",
     "scenario_builder.map_root",
@@ -418,8 +425,13 @@ def _display_value(value):
 def print_config_summary(loaded):
     """Print a deterministic, side-effect-free summary of a loaded config."""
     cfg = loaded.config
+    runtime_keys = (
+        RUNTIME_PATH_KEYS
+        if loaded.mode == "layered"
+        else LEGACY_RUNTIME_CONFIG_KEYS
+    )
     missing_runtime = [
-        key for key in RUNTIME_CONFIG_KEYS if OmegaConf.select(cfg, key) is None
+        key for key in runtime_keys if OmegaConf.select(cfg, key) is None
     ]
     print("=== BWM Configuration ===")
     print(f"mode: {loaded.mode}")
@@ -437,6 +449,10 @@ def print_config_summary(loaded):
         "num_future_frames: "
         f"{_display_value(cfg.get('num_future_frames'))}"
     )
+    if loaded.mode == "layered":
+        for key in RUNTIME_PATH_KEYS:
+            print(f"{key}: {_display_value(OmegaConf.select(cfg, key))}")
+
     print(
         "runtime_unset: "
         + (", ".join(missing_runtime) if missing_runtime else "none")
@@ -447,6 +463,8 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         loaded = load_entrypoint_config(args.config)
+        if loaded.mode == "layered":
+            validate_runtime_paths(loaded.config)
     except ConfigError as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return 2
@@ -476,7 +494,17 @@ def main(argv=None):
     # Setup model and feature builder
     model, feature_builder = setup_model_and_feature_builder(cfg)
     
-    process_database_based_approach(cfg, model, feature_builder)
+    digitaltwin_data_root = (
+        cfg.digitaltwin_data_root
+        if loaded.mode == "layered"
+        else digitaltwin_data_root_dict[cfg.data_type]
+    )
+    process_database_based_approach(
+        cfg,
+        model,
+        feature_builder,
+        digitaltwin_data_root,
+    )
     
     print("=== Pipeline Completed Successfully ===")
     return 0

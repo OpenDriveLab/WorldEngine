@@ -259,3 +259,88 @@ def test_entrypoint_selects_layered_scenario_config():
     assert loaded.source == (WORLDENGINE_ROOT / scenario_path).resolve()
     assert loaded.config.scenario_name == "navtrain_50pct_ep_1pct"
     assert loaded.config.num_future_frames == 16
+
+
+def test_resolves_runtime_paths_after_layer_merge_without_dereferencing_symlinks(
+    tmp_path,
+):
+    physical_data = tmp_path / "physical-data"
+    physical_data.mkdir()
+    (tmp_path / "data").symlink_to(physical_data, target_is_directory=True)
+
+    default_path = tmp_path / "default.yaml"
+    scenario_path = tmp_path / "scenario.yaml"
+    scene_filter_path = tmp_path / "scene_filter.yaml"
+    absolute_checkpoint = tmp_path / "external" / "nuplan.ckpt"
+
+    default_path.write_text(
+        "\n".join(
+            [
+                "checkpoint: data/default.ckpt",
+                "digitaltwin_data_root: data/default-assets",
+                "scenario_builder:",
+                "  data_root: data/default-db",
+                "  map_root: data/default-maps",
+                "  sensor_root: data/default-sensors",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    scenario_path.write_text(
+        "\n".join(
+            [
+                "scene_filter_path: scene_filter.yaml",
+                "digitaltwin_data_root: data/scenario-assets",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    scene_filter_path.write_text("tokens:\n  - token-a\n", encoding="utf-8")
+
+    config_loader = _load_config_loader()
+    cfg = config_loader.load_generation_config(
+        "scenario.yaml",
+        default_config_path="default.yaml",
+        overrides={
+            "checkpoint": str(absolute_checkpoint),
+            "scenario_builder": {"map_root": "data/override-maps"},
+        },
+        repo_root=tmp_path,
+    )
+
+    assert cfg.checkpoint == str(absolute_checkpoint)
+    assert cfg.digitaltwin_data_root == str(tmp_path / "data/scenario-assets")
+    assert cfg.scenario_builder.data_root == str(tmp_path / "data/default-db")
+    assert cfg.scenario_builder.map_root == str(tmp_path / "data/override-maps")
+    assert cfg.scenario_builder.sensor_root == str(
+        tmp_path / "data/default-sensors"
+    )
+
+
+def test_validate_runtime_paths_reports_unset_and_missing_values(tmp_path):
+    existing_path = tmp_path / "existing"
+    existing_path.mkdir()
+    missing_sensor_root = tmp_path / "missing-sensors"
+
+    config_loader = _load_config_loader()
+    cfg = config_loader.OmegaConf.create(
+        {
+            "checkpoint": None,
+            "digitaltwin_data_root": str(existing_path),
+            "scenario_builder": {
+                "data_root": str(existing_path),
+                "map_root": str(existing_path),
+                "sensor_root": str(missing_sensor_root),
+            },
+        }
+    )
+
+    with pytest.raises(config_loader.ConfigError) as error:
+        config_loader.validate_runtime_paths(cfg)
+
+    message = str(error.value)
+    assert "checkpoint=<unset>" in message
+    assert (
+        f"scenario_builder.sensor_root={missing_sensor_root}"
+        in message
+    )
