@@ -1,0 +1,70 @@
+"""Compose BWM generation settings with an AlgEngine scene selection."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from omegaconf import DictConfig, OmegaConf
+
+
+WORLDENGINE_ROOT = Path(__file__).resolve().parents[5]
+BWM_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_CONFIG_PATH = BWM_ROOT / "configs" / "default.yaml"
+
+
+class ConfigError(ValueError):
+    """Raised when BWM configuration composition is invalid."""
+
+
+def _resolve_path(path: str | Path, repo_root: Path) -> Path:
+    resolved = Path(path).expanduser()
+    if not resolved.is_absolute():
+        resolved = repo_root / resolved
+    return resolved.resolve()
+
+
+def _load_config_file(path: Path, label: str) -> DictConfig:
+    if not path.is_file():
+        raise ConfigError(f"{label} config does not exist: {path}")
+    return OmegaConf.load(path)
+
+
+def load_generation_config(
+    scenario_config_path: str | Path,
+    *,
+    default_config_path: str | Path | None = None,
+    overrides: Mapping[str, Any] | None = None,
+    repo_root: str | Path | None = None,
+) -> DictConfig:
+    """Load default, scenario, and command-line layers for BWM generation."""
+    root = Path(repo_root).resolve() if repo_root is not None else WORLDENGINE_ROOT
+    default_path = _resolve_path(default_config_path or DEFAULT_CONFIG_PATH, root)
+    scenario_path = _resolve_path(scenario_config_path, root)
+
+    default_cfg = _load_config_file(default_path, "Default")
+    scenario_cfg = _load_config_file(scenario_path, "Scenario")
+    for selection_key in ("log_names", "tokens"):
+        if selection_key in scenario_cfg:
+            raise ConfigError(
+                f"{selection_key} must be provided through scene_filter_path"
+            )
+
+    override_cfg = OmegaConf.create(overrides or {})
+    cfg = OmegaConf.merge(default_cfg, scenario_cfg, override_cfg)
+
+    scene_filter_value = cfg.get("scene_filter_path")
+    if not scene_filter_value:
+        raise ConfigError("scenario config must define scene_filter_path")
+    scene_filter_path = _resolve_path(scene_filter_value, root)
+    scene_filter_cfg = _load_config_file(scene_filter_path, "SceneFilter")
+    selection = {
+        key: scene_filter_cfg.get(key)
+        for key in ("log_names", "tokens")
+        if scene_filter_cfg.get(key) is not None
+    }
+    if not selection:
+        raise ConfigError("SceneFilter must define log_names or tokens")
+
+    cfg.scene_filter_path = str(scene_filter_path)
+    return OmegaConf.merge(cfg, selection, override_cfg)
