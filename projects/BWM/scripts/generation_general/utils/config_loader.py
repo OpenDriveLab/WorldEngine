@@ -11,15 +11,6 @@ from omegaconf import DictConfig, OmegaConf
 WORLDENGINE_ROOT = Path(__file__).resolve().parents[5]
 BWM_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = BWM_ROOT / "configs" / "default.yaml"
-LEGACY_CONFIG_PATH = (
-    BWM_ROOT
-    / "scripts"
-    / "generation_general"
-    / "configs"
-    / "v2_with_opt"
-    / "navtrain_hydramdp_50pct_rare"
-    / "navtrain_50pct_ep_1pct.yaml"
-)
 
 
 RUNTIME_PATH_KEYS = (
@@ -145,11 +136,11 @@ def load_generation_config(
 def load_entrypoint_config(
     scenario_config_path: str | Path | None = None,
 ) -> LoadedGenerationConfig:
-    """Select the legacy default or compose an explicit layered scenario."""
+    """Compose the explicit layered scenario selected by a public entrypoint."""
     if scenario_config_path is None:
-        source = LEGACY_CONFIG_PATH.resolve()
-        config = _load_config_file(source, "Legacy")
-        return LoadedGenerationConfig(config, "legacy", source)
+        raise ConfigError(
+            "A layered BWM scenario config is required; pass --config"
+        )
 
     source = _resolve_path(scenario_config_path, WORLDENGINE_ROOT)
     config = load_generation_config(scenario_config_path)

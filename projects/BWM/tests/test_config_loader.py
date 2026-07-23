@@ -237,16 +237,14 @@ def test_repository_example_composes_with_bwm_temporal_settings():
     )
 
 
-def test_entrypoint_defaults_to_repository_legacy_config():
+def test_entrypoint_requires_explicit_layered_config():
     config_loader = _load_config_loader()
 
-    loaded = config_loader.load_entrypoint_config()
-
-    assert loaded.mode == "legacy"
-    assert loaded.source == config_loader.LEGACY_CONFIG_PATH.resolve()
-    assert loaded.config.data_type == "navtrain_ep_per1"
-    assert loaded.config.num_history_frames == 4
-    assert loaded.config.num_future_frames == 16
+    with pytest.raises(
+        config_loader.ConfigError,
+        match="layered BWM scenario config is required",
+    ):
+        config_loader.load_entrypoint_config()
 
 
 def test_entrypoint_selects_layered_scenario_config():

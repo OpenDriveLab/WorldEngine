@@ -58,15 +58,6 @@ import matplotlib.pyplot as plt
 
 from post_processor.eval_metric.example_usage import calculate_metrics_for_agent_from_sd
 
-NAVTRAIN_ASSETS_ROOT = "/inspire/hdd/project/roboticsystem2/wangcaojun-240208020180/repo-wcj/WorldEngine/data/sim_engine/assets/navtrain/assets"
-
-digitaltwin_data_root_dict = {
-    'navtest_failures': NAVTRAIN_ASSETS_ROOT,
-    'navtrain_offroad': NAVTRAIN_ASSETS_ROOT,
-    'navtrain_ep_per1': NAVTRAIN_ASSETS_ROOT,
-    'navtrain_collision': NAVTRAIN_ASSETS_ROOT,
-}
-
 
 def metric_check(scenario_description, agent_token, output_dir=None, task=None, cnt=None):
     """
@@ -381,19 +372,12 @@ def generate_valid_scenarios(scene_tensor_wrapper, model, tasks, map_api, data_r
 
 
 
-LEGACY_RUNTIME_CONFIG_KEYS = (
-    "checkpoint",
-    "scenario_builder.data_root",
-    "scenario_builder.map_root",
-    "scenario_builder.sensor_root",
-)
-
-
 def parse_args(argv=None):
     """Parse the small public CLI for the BWM generation pipeline."""
     parser = argparse.ArgumentParser(description="Run the BWM generation pipeline.")
     parser.add_argument(
         "--config",
+        required=True,
         help="Repository-relative path to a layered BWM scenario YAML.",
     )
     parser.add_argument(
@@ -411,13 +395,9 @@ def _display_value(value):
 def print_config_summary(loaded):
     """Print a deterministic, side-effect-free summary of a loaded config."""
     cfg = loaded.config
-    runtime_keys = (
-        RUNTIME_PATH_KEYS
-        if loaded.mode == "layered"
-        else LEGACY_RUNTIME_CONFIG_KEYS
-    )
     missing_runtime = [
-        key for key in runtime_keys if OmegaConf.select(cfg, key) is None
+        key for key in RUNTIME_PATH_KEYS
+        if OmegaConf.select(cfg, key) is None
     ]
     print("=== BWM Configuration ===")
     print(f"mode: {loaded.mode}")
@@ -435,9 +415,8 @@ def print_config_summary(loaded):
         "num_future_frames: "
         f"{_display_value(cfg.get('num_future_frames'))}"
     )
-    if loaded.mode == "layered":
-        for key in RUNTIME_PATH_KEYS:
-            print(f"{key}: {_display_value(OmegaConf.select(cfg, key))}")
+    for key in RUNTIME_PATH_KEYS:
+        print(f"{key}: {_display_value(OmegaConf.select(cfg, key))}")
 
     print(
         "runtime_unset: "
@@ -449,17 +428,10 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         loaded = load_entrypoint_config(args.config)
-        if loaded.mode == "layered":
-            validate_runtime_paths(loaded.config)
+        validate_runtime_paths(loaded.config)
     except ConfigError as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return 2
-
-    if loaded.mode == "legacy":
-        print(
-            "Using legacy BWM configuration; pass --config to use "
-            "a layered scenario."
-        )
 
     if args.validate_config:
         print_config_summary(loaded)
@@ -480,16 +452,11 @@ def main(argv=None):
     # Setup model and feature builder
     model, feature_builder = setup_model_and_feature_builder(cfg)
     
-    digitaltwin_data_root = (
-        cfg.digitaltwin_data_root
-        if loaded.mode == "layered"
-        else digitaltwin_data_root_dict[cfg.data_type]
-    )
     process_database_based_approach(
         cfg,
         model,
         feature_builder,
-        digitaltwin_data_root,
+        cfg.digitaltwin_data_root,
     )
     
     print("=== Pipeline Completed Successfully ===")

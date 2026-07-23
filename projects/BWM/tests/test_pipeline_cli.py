@@ -40,14 +40,11 @@ def _load_pipeline(monkeypatch):
     return module
 
 
-def test_validate_config_uses_legacy_mode_without_config_argument():
+def test_validate_config_requires_explicit_layered_config():
     result = _run_pipeline("--validate-config")
 
-    assert result.returncode == 0, result.stderr
-    assert "mode: legacy" in result.stdout
-    assert "data_type: navtrain_ep_per1" in result.stdout
-    assert "num_history_frames: 4" in result.stdout
-    assert "num_future_frames: 16" in result.stdout
+    assert result.returncode == 2
+    assert "--config" in result.stderr
     assert "=== Pipeline Started ===" not in result.stdout
     assert "Logs will be saved to:" not in result.stdout
 
@@ -136,7 +133,7 @@ def test_layered_run_rejects_missing_runtime_path_before_side_effects(tmp_path):
 
 
 @pytest.mark.filterwarnings("ignore::pyparsing.PyparsingDeprecationWarning")
-def test_main_dispatches_mode_specific_digitaltwin_root(monkeypatch):
+def test_main_dispatches_layered_digitaltwin_root(monkeypatch):
     pipeline = _load_pipeline(monkeypatch)
     layered_root = "/worldengine/data/layered-assets"
     layered_cfg = pipeline.OmegaConf.create(
@@ -147,23 +144,11 @@ def test_main_dispatches_mode_specific_digitaltwin_root(monkeypatch):
             "task_type": "layered-test",
         }
     )
-    legacy_cfg = pipeline.OmegaConf.create(
-        {
-            "data_type": "navtrain_ep_per1",
-            "log_dir": "/unused",
-            "task_type": "legacy-test",
-        }
-    )
     loaded_by_source = {
         "scenario.yaml": SimpleNamespace(
             config=layered_cfg,
             mode="layered",
             source=Path("scenario.yaml"),
-        ),
-        None: SimpleNamespace(
-            config=legacy_cfg,
-            mode="legacy",
-            source=Path("legacy.yaml"),
         ),
     }
     model = object()
@@ -199,8 +184,4 @@ def test_main_dispatches_mode_specific_digitaltwin_root(monkeypatch):
     )
 
     assert pipeline.main(["--config", "scenario.yaml"]) == 0
-    assert pipeline.main([]) == 0
-    assert processed_roots == [
-        layered_root,
-        pipeline.digitaltwin_data_root_dict[legacy_cfg.data_type],
-    ]
+    assert processed_roots == [layered_root]
