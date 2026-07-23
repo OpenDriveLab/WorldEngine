@@ -1,5 +1,5 @@
-# New layered-config example. This is not an equivalent rewrite of the legacy
-# scripts/generation_general/configs/v2_with_opt/navtrain_ep_per1.yaml.
+# Layered BWM scenario configuration. Generation settings are inherited from
+# projects/BWM/configs/default.yaml.
 
 scenario_name: navtrain_50pct_ep_1pct
 
