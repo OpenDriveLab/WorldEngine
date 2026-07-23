@@ -31,6 +31,14 @@ RUNTIME_PATH_KEYS = (
 )
 
 
+OUTPUT_PATH_KEYS = (
+    "output_dir",
+    "log_dir",
+    "publish_root",
+)
+
+REPOSITORY_PATH_KEYS = RUNTIME_PATH_KEYS + OUTPUT_PATH_KEYS
+
 class ConfigError(ValueError):
     """Raised when BWM configuration composition is invalid."""
 
@@ -60,7 +68,7 @@ def _anchor_runtime_path(path: str | Path, repo_root: Path) -> Path:
 
 def _resolve_runtime_paths(cfg: DictConfig, repo_root: Path) -> DictConfig:
     """Resolve configured runtime inputs after all config layers are merged."""
-    for key in RUNTIME_PATH_KEYS:
+    for key in REPOSITORY_PATH_KEYS:
         value = OmegaConf.select(cfg, key)
         if value:
             OmegaConf.update(

@@ -3,6 +3,7 @@
 
 output_dir: projects/BWM/outputs/${scenario_name}
 log_dir: projects/BWM/logs
+publish_root: data/sim_engine/scenarios/augmented
 max_iterations: 30
 save_scenario_description: true
 world_engine_compatible: true

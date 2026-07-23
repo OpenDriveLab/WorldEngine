@@ -317,6 +317,51 @@ def test_resolves_runtime_paths_after_layer_merge_without_dereferencing_symlinks
     )
 
 
+def test_resolves_output_paths_against_repository_root(tmp_path):
+    default_path = tmp_path / "default.yaml"
+    scenario_path = tmp_path / "scenario.yaml"
+    scene_filter_path = tmp_path / "scene_filter.yaml"
+    absolute_log_dir = tmp_path / "external-logs"
+
+    default_path.write_text(
+        "\n".join(
+            [
+                "scenario_name: default",
+                "output_dir: projects/BWM/outputs/${scenario_name}",
+                "log_dir: projects/BWM/logs",
+                "publish_root: data/sim_engine/scenarios/augmented",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    scenario_path.write_text(
+        "\n".join(
+            [
+                "scenario_name: sample",
+                "scene_filter_path: scene_filter.yaml",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    scene_filter_path.write_text("tokens:\n  - token-a\n", encoding="utf-8")
+
+    config_loader = _load_config_loader()
+    cfg = config_loader.load_generation_config(
+        "scenario.yaml",
+        default_config_path="default.yaml",
+        overrides={"log_dir": str(absolute_log_dir)},
+        repo_root=tmp_path,
+    )
+
+    assert cfg.output_dir == str(
+        tmp_path / "projects/BWM/outputs/sample"
+    )
+    assert cfg.log_dir == str(absolute_log_dir)
+    assert cfg.publish_root == str(
+        tmp_path / "data/sim_engine/scenarios/augmented"
+    )
+
+
 def test_validate_runtime_paths_reports_unset_and_missing_values(tmp_path):
     existing_path = tmp_path / "existing"
     existing_path.mkdir()
