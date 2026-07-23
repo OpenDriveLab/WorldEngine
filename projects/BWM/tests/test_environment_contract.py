@@ -9,6 +9,7 @@ ENVIRONMENT = BWM_ROOT / "environment.yml"
 RUNTIME_REQUIREMENTS = BWM_ROOT / "requirements.txt"
 DEV_REQUIREMENTS = BWM_ROOT / "requirements-dev.txt"
 NEXUS_REQUIREMENTS = BWM_ROOT / "requirements_nexus.txt"
+PUBLIC_ENTRYPOINT = WORLDENGINE_ROOT / "scripts" / "run_bwm.sh"
 
 NUPLAN_REQUIREMENT = (
     "nuplan-devkit @ "
@@ -77,3 +78,31 @@ def test_dev_requirements_extend_runtime_without_a_second_environment():
     assert lines[0] == "-r requirements.txt"
     assert "pytest==8.4.2" in lines
     assert not NEXUS_REQUIREMENTS.exists()
+
+
+def test_public_runtime_surface_is_portable_and_uses_bwm_identity():
+    public_files = [
+        path
+        for path in BWM_ROOT.rglob("*")
+        if path.is_file()
+        and path.suffix in {".py", ".yaml", ".yml", ".txt"}
+        and "docs" not in path.parts
+        and "tests" not in path.parts
+    ]
+    public_files.append(PUBLIC_ENTRYPOINT)
+
+    banned_fragments = (
+        "/cpfs01",
+        "/inspire",
+        "scenegen.nuplan",
+    )
+    violations = {}
+    for path in public_files:
+        text = path.read_text(encoding="utf-8")
+        matches = [
+            fragment for fragment in banned_fragments if fragment in text
+        ]
+        if matches:
+            violations[str(path.relative_to(WORLDENGINE_ROOT))] = matches
+
+    assert violations == {}

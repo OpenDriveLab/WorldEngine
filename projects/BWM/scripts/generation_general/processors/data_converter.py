@@ -22,7 +22,7 @@ from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
 from nuplan.common.actor_state.state_representation import StateSE2
 from utils.nuplan_utils import (
     EGO, extract_traffic, extract_traffic_light, extract_map_features, NUPLAN_REAL_LIDAR2EGO_ROTATION, NUPLAN_REAL_LIDAR2EGO_TRANSLATION,
-    compute_angular_velocity, get_cam_info_from_lidar_pc, CanBus, is_vehicle_moving
+    compute_angular_velocity, CanBus, is_vehicle_moving
 )
 
 
@@ -479,7 +479,8 @@ def convert_scene_tensor_wrapper_to_scenario_description(
     scene_tensor_wrapper, 
     map_api, 
     data_root,
-    digitaltwin_data_root=None,
+    openscene_data_root,
+    digitaltwin_data_root,
     keep_dynamic_vehicle_only=False
 ):
     """
@@ -490,6 +491,8 @@ def convert_scene_tensor_wrapper_to_scenario_description(
         scene_tensor_wrapper: The SceneTensorWrapper object containing original nuPlan data references
         map_api: NuPlan map API instance for extracting map features
         data_root: Path to nuPlan data root directory
+        openscene_data_root: Path to OpenScene metadata
+        digitaltwin_data_root: Path to WorldEngine DigitalTwin assets
         keep_dynamic_vehicle_only: Whether to keep only dynamic vehicles in the scenario
         
     Returns:
@@ -498,7 +501,7 @@ def convert_scene_tensor_wrapper_to_scenario_description(
             "{scenario_id}": {
                 "id": str,                      # Scenario identifier
                 "name": str,                    # Same as id
-                "dataset": "scenegen.nuplan",  # Dataset identifier
+                "dataset": "bwm.nuplan",  # Dataset identifier
                 "map": str,                     # Map name
                 "token": str,                   # Scenario token
                 "log_length": int,              # Total number of frames (13)
@@ -576,7 +579,7 @@ def convert_scene_tensor_wrapper_to_scenario_description(
     scenario_id = f"{log_name}-{scenario_token}"
     scenario_description["id"] = scenario_id
     scenario_description["name"] = scenario_id
-    scenario_description["dataset"] = "scenegen.nuplan"
+    scenario_description["dataset"] = "bwm.nuplan"
     scenario_description["map"] = map_name
     scenario_description["token"] = scenario_id
     scenario_description["log_length"] = len(lidar_pc_tokens)
@@ -598,14 +601,18 @@ def convert_scene_tensor_wrapper_to_scenario_description(
     metadata["nuplan_lidar_pc_tokens"] = lidar_pc_tokens
     metadata["log_name"] = log_name
     metadata["total_frames"] = len(lidar_pc_tokens)
-    metadata["openscene_data_infos_dict"] = read_openscene_data_infos("/inspire/hdd/project/roboticsystem2/wangcaojun-240208020180/repo-wcj/WorldEngine/data/raw/openscene-v1.1", log_name, lidar_pc_tokens)
+    metadata["openscene_data_infos_dict"] = read_openscene_data_infos(
+        openscene_data_root,
+        log_name,
+        lidar_pc_tokens,
+    )
     metadata["scenario_token"] = scenario_token
     metadata["original_log_length"] = len(lidar_pc_tokens)
     metadata["actual_past_timesteps"] = actual_past_timesteps
     metadata["ego_agent_angle_stats"] = {} # Will be calculated below
 
-    if digitaltwin_data_root is None:
-        digitaltwin_data_root = "/cpfs01/shared/opendrivelab/sii/luyuhang/WorldEngine/data/DigitalTwin/data_navtrain_ep_per1"
+    if not digitaltwin_data_root:
+        raise ValueError("digitaltwin_data_root is required")
     digitaltwin_data_folder = os.path.join(digitaltwin_data_root, f"{log_name}-{scenario_token}")
 
     with open(os.path.join(digitaltwin_data_folder, "video_scene_dict.pkl"), "rb") as f:

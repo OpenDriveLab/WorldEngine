@@ -79,6 +79,7 @@ model:
 
 checkpoint: data/alg_engine/ckpts/nuplan.ckpt
 digitaltwin_data_root: data/sim_engine/assets/navtrain/assets
+openscene_data_root: data/raw/openscene-v1.1
 
 # BWM temporal settings. SceneFilter temporal fields are intentionally ignored.
 num_history_frames: 4

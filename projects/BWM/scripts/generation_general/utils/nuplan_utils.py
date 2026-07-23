@@ -8,10 +8,9 @@ from pyquaternion import Quaternion
 import cv2
 from tqdm import tqdm
 import os
-from sqlalchemy import Column, func, inspect
+from sqlalchemy import Column, inspect
 import multiprocessing
 import pickle
-from nuplan.database.nuplan_db.nuplan_scenario_queries import get_images_from_lidar_tokens
 from shapely.geometry.linestring import LineString
 from shapely.geometry.multilinestring import MultiLineString
 from shapely.ops import unary_union
@@ -25,9 +24,7 @@ from nuplan.common.actor_state.state_representation import Point2D
 from nuplan.common.actor_state.static_object import StaticObject
 from nuplan.database.nuplan_db import nuplan_scenario_queries
 from nuplan.common.actor_state.ego_state import EgoState
-from nuplan.database.nuplan_db_orm.ego_pose import EgoPose
 from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
-from nuplan.planning.scenario_builder.nuplan_db.nuplan_scenario import CameraChannel
 from nuplan.common.maps.maps_datatypes import TrafficLightStatusData, TrafficLightStatuses, Transform
 from nuplan.common.maps.maps_datatypes import SemanticMapLayer, StopLineType
 from nuplan_extent.planning.training.preprocessing.features.scene_tensor import decode_scene_tensor
@@ -573,47 +570,6 @@ def create_nuplan_info(
 
         del map_api
         return_dict[log_name] = info_dict
-
-def get_cam_info_from_lidar_pc(nuplan_db_path, log, lidar_pc, rolling_shutter_s=1/60):
-    log_name = log.logfile
-    log_file = os.path.join(nuplan_db_path, log_name + '.db')
-    retrieved_images = get_images_from_lidar_tokens(
-        log_file, [lidar_pc.token], [str(channel.value) for channel in CameraChannel]
-    )
-    # TODO: hardcode the sensor root path
-    NUPLAN_SENSOR_ROOT = '/cpfs01/shared/opendrivelab/opendrivelab_hdd/nuplan/dataset/nuplan-v1.1/sensor_blobs'
-    log_cam_infos = {camera.token : camera for camera in log.cameras}
-    cams = {}
-    for img in retrieved_images:
-        channel = img.channel
-        filename = img.filename_jpg
-        filepath = os.path.join(NUPLAN_SENSOR_ROOT, filename)
-        if not os.path.exists(filepath):
-            return None
-
-        timestamp = img.timestamp + (rolling_shutter_s * 1e6)
-        img_ego_pose = log._session.query(EgoPose).order_by(func.abs(EgoPose.timestamp - timestamp)).first()
-        img_e2g = img_ego_pose.trans_matrix
-        g2e = lidar_pc.ego_pose.trans_matrix_inv
-        img_e2e = g2e @ img_e2g
-        cam_info = log_cam_infos[img.camera_token]
-        c2img_e = cam_info.trans_matrix
-        c2e = img_e2e @ c2img_e
-
-        cams[channel] = dict(
-            data_path = filename,
-            timestamp = img.timestamp,
-            token=img.token,
-            sensor2ego_rotation = Quaternion(matrix=c2e[:3, :3]),
-            sensor2ego_translation = c2e[:3, 3],
-            cam_intrinsic = cam_info.intrinsic_np,
-            distortion = cam_info.distortion_np,
-        )
-
-    if len(cams) != 8:
-        return None
-
-    return cams
 
 class CanBus:
     """Wrapper class to convert lidar_can_bus to numpy array"""

@@ -232,6 +232,7 @@ def process_database_based_approach(
             lidarpc_token,
             data_root,
             map_root,
+            cfg.openscene_data_root,
             past_timesteps=cfg.num_history_frames,
             future_timesteps=cfg.num_future_frames,
             world_engine_compatible=cfg.world_engine_compatible
@@ -240,6 +241,7 @@ def process_database_based_approach(
         # Generate valid scenarios
         final_scenario_description = generate_valid_scenarios(
             scene_tensor_wrapper, model, task, map_api, data_root, 
+            openscene_data_root=cfg.openscene_data_root,
             digitaltwin_data_root=digitaltwin_data_root,
             output_dir=os.path.join(cfg.output_dir, filename_prefix)
         )
@@ -251,7 +253,16 @@ def process_database_based_approach(
             print(f"No valid scenario description found for {filename_prefix}")
 
 
-def generate_valid_scenarios(scene_tensor_wrapper, model, tasks, map_api, data_root, digitaltwin_data_root=None, output_dir=None):
+def generate_valid_scenarios(
+    scene_tensor_wrapper,
+    model,
+    tasks,
+    map_api,
+    data_root,
+    openscene_data_root,
+    digitaltwin_data_root,
+    output_dir=None,
+):
     """Generate valid scenarios through multiple iterations with validation."""
     original_scene_tensor_wrapper = copy.deepcopy(scene_tensor_wrapper)
 
@@ -306,7 +317,11 @@ def generate_valid_scenarios(scene_tensor_wrapper, model, tasks, map_api, data_r
                 
                 # Convert to scenario description
                 scenario_description = convert_scene_tensor_wrapper_to_scenario_description(
-                    new_scene_tensor_wrapper, map_api, data_root, digitaltwin_data_root=digitaltwin_data_root
+                    new_scene_tensor_wrapper,
+                    map_api,
+                    data_root,
+                    openscene_data_root,
+                    digitaltwin_data_root
                 )
                 
                 # Determine agent tokens

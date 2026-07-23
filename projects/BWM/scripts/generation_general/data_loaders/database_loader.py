@@ -86,6 +86,7 @@ def get_features_from_db(
     lidarpc_token: str,
     data_root: str,
     map_root: str,
+    openscene_data_root: str,
     past_timesteps: int,
     future_timesteps: int,
     world_engine_compatible: bool = False,
@@ -101,6 +102,7 @@ def get_features_from_db(
         lidarpc_token: Token of the lidar point cloud
         data_root: Path to nuplan data
         map_root: Path to nuplan maps
+        openscene_data_root: Path to OpenScene metadata
         past_timesteps: Number of past timesteps to extract
         future_timesteps: Number of future timesteps to extract
         world_engine_compatible: Whether keep bicycle and pedestrian type since worldengine does not support bicycle and pedestrian type
@@ -115,9 +117,10 @@ def get_features_from_db(
     db = NuPlanDB(data_root=data_root, load_path=log_name)
     maps_db = GPKGMapsDB(map_root=map_root, map_version="nuplan-maps-v1.0")
     
-    # TODO: Get openscene dataroot from config
-    openscene_dataroot = "/inspire/hdd/project/roboticsystem2/wangcaojun-240208020180/repo-wcj/WorldEngine/data/raw/openscene-v1.1"
-    openscene_lidarpc_tokens = get_openscenes_lidarpc_tokens(openscene_dataroot, log_name)
+    openscene_lidarpc_tokens = get_openscenes_lidarpc_tokens(
+        openscene_data_root,
+        log_name,
+    )
     
     # Get lidarpc from token
     lidarpc = db.lidar_pc.get(token=lidarpc_token)

@@ -16,6 +16,7 @@ DEFAULT_CONFIG_PATH = BWM_ROOT / "configs" / "default.yaml"
 RUNTIME_PATH_KEYS = (
     "checkpoint",
     "digitaltwin_data_root",
+    "openscene_data_root",
     "scenario_builder.data_root",
     "scenario_builder.map_root",
     "scenario_builder.sensor_root",

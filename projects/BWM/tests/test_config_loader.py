@@ -276,6 +276,7 @@ def test_resolves_runtime_paths_after_layer_merge_without_dereferencing_symlinks
             [
                 "checkpoint: data/default.ckpt",
                 "digitaltwin_data_root: data/default-assets",
+                "openscene_data_root: data/default-openscene",
                 "scenario_builder:",
                 "  data_root: data/default-db",
                 "  map_root: data/default-maps",
@@ -308,6 +309,9 @@ def test_resolves_runtime_paths_after_layer_merge_without_dereferencing_symlinks
 
     assert cfg.checkpoint == str(absolute_checkpoint)
     assert cfg.digitaltwin_data_root == str(tmp_path / "data/scenario-assets")
+    assert cfg.openscene_data_root == str(
+        tmp_path / "data/default-openscene"
+    )
     assert cfg.scenario_builder.data_root == str(tmp_path / "data/default-db")
     assert cfg.scenario_builder.map_root == str(tmp_path / "data/override-maps")
     assert cfg.scenario_builder.sensor_root == str(
@@ -383,6 +387,7 @@ def test_validate_runtime_paths_reports_unset_and_missing_values(tmp_path):
 
     message = str(error.value)
     assert "checkpoint=<unset>" in message
+    assert "openscene_data_root=<unset>" in message
     assert (
         f"scenario_builder.sensor_root={missing_sensor_root}"
         in message
