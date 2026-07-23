@@ -5,7 +5,6 @@ import numpy.typing as npt
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 from typing import List, NamedTuple, Optional, Tuple
-import alf
 from copy import deepcopy
 from nuplan.common.actor_state.tracked_objects_types import TrackedObjectType
 from nuplan.planning.training.preprocessing.utils.agents_preprocessing import (
@@ -261,7 +260,6 @@ class VectorBuilderBase(PreparedScenarioFeatureBuilder):
         pass
 
 
-@alf.configurable(whitelist=["relative_overlay"])
 class PastCurrentAgentsVectorBuilder(VectorBuilderBase):
     """Raster representing the past and current agents.
 
@@ -461,7 +459,6 @@ class PastCurrentAgentsVectorBuilder(VectorBuilderBase):
         return class_vector_data
 
 
-@alf.configurable(whitelist=["relative_overlay"])
 class PastCurrentAdvAgentsVectorBuilder(PastCurrentAgentsVectorBuilder):
     def __init__(self,
                  radius: float,
@@ -611,7 +608,6 @@ class PastCurrentAdvAgentsVectorBuilder(PastCurrentAgentsVectorBuilder):
                                                        vector_data, iteration)
         return {'adv_id':adv_id, 'collision_index':collison_index}
 
-@alf.configurable(whitelist=["relative_overlay"])
 class PastCurrentEgoVectorBuilder(VectorBuilderBase):
     """
     """

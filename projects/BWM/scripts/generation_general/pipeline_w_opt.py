@@ -9,7 +9,6 @@ import pickle
 import copy
 import logging
 import datetime
-import shutil
 from pathlib import Path
 
 # Make repository-local BWM packages importable regardless of the caller's cwd.
@@ -17,17 +16,13 @@ BWM_ROOT = Path(__file__).resolve().parents[2]
 if str(BWM_ROOT) not in sys.path:
     sys.path.insert(0, str(BWM_ROOT))
 
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import OmegaConf
 import torch
-from torch.cuda.amp import autocast
 import numpy as np
 from tqdm import tqdm
-from nuplan.planning.script.builders.worker_pool_builder import build_worker
-from nuplan.planning.script.builders.scenario_building_builder import build_scenario_builder
 from nuplan.planning.script.builders.model_builder import build_torch_module_wrapper
 from nuplan.common.maps.nuplan_map.map_factory import get_maps_api
 from nuplan.database.nuplan_db_orm.nuplandb import NuPlanDB
-from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
 from utils.config_loader import (
     ConfigError,
     RUNTIME_PATH_KEYS,
@@ -46,29 +41,20 @@ is_task_type_need_attach = {
     'goal_conditional_inpainting': True
 }
 
-from data_loaders import (
-    build_scenarios_from_config,
-    get_features_from_scenario,
-    get_features_from_db,
-    split_video_from_road_block,
-    sort_road_block_video_infos,
-    get_features_from_road_block
-)
-from processors import (
-    generate_new_scene_tensor_wrapper_from_wrapper_v2,
-    convert_scene_tensor_wrapper_to_scene_template,
+from data_loaders.database_loader import get_features_from_db
+from processors.data_converter import (
     convert_scene_tensor_wrapper_to_scenario_description,
+    to_numpy,
     to_tensor,
-    to_numpy
 )
-from visualizers import (
-    visualize_scene_tensor,
+from processors.scene_generator_v2 import (
+    generate_new_scene_tensor_wrapper_from_wrapper_v2,
+)
+from visualizers.scene_visualizer import (
+    visualize_scenario_description,
     visualize_scene_tensor_global,
-    visualize_scene_template,
-    visualize_scenario_description
 )
 import matplotlib.pyplot as plt
-import matplotlib.patches as patches
 
 from post_processor.eval_metric.example_usage import calculate_metrics_for_agent_from_sd
 

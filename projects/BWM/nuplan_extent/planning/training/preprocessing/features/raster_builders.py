@@ -6,7 +6,6 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 from shapely.coords import CoordinateSequence
 from typing import Dict, List, NamedTuple, Optional, Tuple
-import alf
 from nuplan.common.actor_state.state_representation import Point2D, StateSE2
 from nuplan.common.actor_state.oriented_box import OrientedBox
 from nuplan.common.maps.abstract_map import AbstractMap, SemanticMapLayer
@@ -918,7 +917,6 @@ class TrafficLightRasterBuilder(RasterBuilderBase):
                        dtype=np.float32)
 
 
-@alf.configurable(whitelist=["relative_overlay"])
 class PastCurrentAgentsRasterBuilder(RasterBuilderBase):
     """Raster representing the past and current agents.
 
@@ -1086,7 +1084,6 @@ class PastCurrentAgentsRasterBuilder(RasterBuilderBase):
 
         return boxes
 
-@alf.configurable(whitelist=["relative_overlay"])
 class StaticAgentsRasterBuilder(PastCurrentAgentsRasterBuilder):
     """
     A raster builder that creates a raster representation for static agents in the environment.

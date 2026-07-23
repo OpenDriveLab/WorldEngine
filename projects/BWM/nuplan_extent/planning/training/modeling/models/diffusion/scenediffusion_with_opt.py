@@ -31,11 +31,7 @@ from .models.utils import linear_beta_schedule, cosine_beta_schedule, sigmoid_be
 from torch.amp import autocast
 from torch.nn import functional as F
 
-import cvxpy as cp
 import casadi as ca
-from scipy.signal import savgol_filter
-from nuplan_extent.planning.training.callbacks.utils.visualization_utils import Draw
-from PIL import Image,ImageDraw
 from typing import List
 
 

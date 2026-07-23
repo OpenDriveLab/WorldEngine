@@ -19,7 +19,6 @@ from nuplan_extent.planning.training.preprocessing.feature_builders.nexus_featur
     SceneTensor,
     N_SCENE_TENSOR_FEATURES,
 )
-import wandb
 import torch.distributions as tdist
 import random
 import time
@@ -29,9 +28,6 @@ np.set_printoptions(precision=2, suppress=True)
 
 logger = logging.getLogger(__name__)
 
-
-def is_wandb_active():
-    return wandb.run is not None
 
 
 class Nexus(TorchModuleWrapper):
