@@ -185,3 +185,51 @@ def test_main_dispatches_layered_digitaltwin_root(monkeypatch):
 
     assert pipeline.main(["--config", "scenario.yaml"]) == 0
     assert processed_roots == [layered_root]
+
+
+@pytest.mark.filterwarnings("ignore::pyparsing.PyparsingDeprecationWarning")
+def test_setup_model_uses_inference_checkpoint_loader(monkeypatch):
+    pipeline = _load_pipeline(monkeypatch)
+    loaded = []
+
+    class FakeModel:
+        def load_state_dict(self, state_dict, strict):
+            loaded.append((state_dict, strict))
+
+        def get_list_of_required_feature(self):
+            return ["feature-builder"]
+
+    model = FakeModel()
+    source_state = {"model.weight": object()}
+    monkeypatch.setattr(
+        pipeline,
+        "build_torch_module_wrapper",
+        lambda cfg: model,
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "load_inference_state_dict",
+        lambda path, map_location: source_state,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        pipeline.torch.cuda,
+        "is_available",
+        lambda: False,
+    )
+    cfg = pipeline.OmegaConf.create(
+        {
+            "model": {},
+            "checkpoint": "/tmp/model.ckpt",
+        }
+    )
+
+    actual_model, feature_builder = (
+        pipeline.setup_model_and_feature_builder(cfg)
+    )
+
+    assert actual_model is model
+    assert feature_builder == "feature-builder"
+    assert loaded == [
+        ({"weight": source_state["model.weight"]}, True)
+    ]

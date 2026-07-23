@@ -23,6 +23,7 @@ from tqdm import tqdm
 from nuplan.planning.script.builders.model_builder import build_torch_module_wrapper
 from nuplan.common.maps.nuplan_map.map_factory import get_maps_api
 from nuplan.database.nuplan_db_orm.nuplandb import NuPlanDB
+from utils.checkpoint_loader import load_inference_state_dict
 from utils.config_loader import (
     ConfigError,
     RUNTIME_PATH_KEYS,
@@ -137,9 +138,15 @@ def setup_model_and_feature_builder(cfg):
     """Initialize model and feature builder from configuration."""
     model = build_torch_module_wrapper(cfg.model)
     if cfg.checkpoint:
-        my_ckpt = torch.load(cfg.checkpoint, map_location="cpu")
-        my_ckpt["state_dict"] = {k[6:]: v for k, v in my_ckpt["state_dict"].items()}
-        model.load_state_dict(my_ckpt["state_dict"], strict=True)
+        state_dict = load_inference_state_dict(
+            cfg.checkpoint,
+            map_location="cpu",
+        )
+        state_dict = {
+            key[6:]: value
+            for key, value in state_dict.items()
+        }
+        model.load_state_dict(state_dict, strict=True)
     
     # Move model to GPU if available
     if torch.cuda.is_available():
