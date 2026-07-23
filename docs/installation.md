@@ -1,9 +1,11 @@
 # Installation Guide
 
-WorldEngine consists of two main subsystems that require **separate conda environments** due to different Python version requirements:
+WorldEngine uses **three separate conda environments** so each module has a
+reproducible dependency set:
 
 - **SimEngine** (`simengine` env, Python 3.9) - Closed-loop simulation with photorealistic rendering
 - **AlgEngine** (`algengine` env, Python 3.9) - End-to-end model training and evaluation
+- **Behavior World Model** (`bwm` env, Python 3.9) - Pre-trained scenario generation and publication
 
 > **Note:** Scene Reconstruction uses the same environment as SimEngine since it's based on MTGS and shares dependencies.
 
@@ -28,7 +30,8 @@ WorldEngine consists of two main subsystems that require **separate conda enviro
 ### Software Requirements
 
 - **OS:** Linux (Ubuntu 20.04/22.04 recommended)
-- **CUDA:** 11.8
+- **CUDA:** NVIDIA driver compatible with the environment runtime
+  (CUDA 11.8 for SimEngine/AlgEngine and CUDA 12.1 for BWM)
 - **Conda/Miniconda:** Latest version
 
 ---
@@ -38,7 +41,6 @@ WorldEngine consists of two main subsystems that require **separate conda enviro
 This environment is used for:
 - Closed-loop simulation
 - Photorealistic rendering
-- Behavior world model (coming soon)
 
 ### Step-by-Step Installation
 
@@ -194,6 +196,62 @@ print(f'✓ CUDA available: {torch.cuda.is_available()}')
 ```
 ---
 
+## Environment 3: Behavior World Model (`bwm`)
+
+This environment is used for pre-trained BWM inference and publishing
+augmented scenarios for SimEngine. BWM training dependencies are not part of
+the public environment.
+
+### Step-by-Step Installation
+
+#### 1. Create the Conda Environment
+
+From the WorldEngine repository root:
+
+```bash
+conda env create -f projects/BWM/environment.yml
+conda activate bwm
+```
+
+The environment file installs Python 3.9, PyTorch 2.3.0, torchvision 0.18.0,
+and the CUDA 12.1 runtime.
+
+#### 2. Install BWM Runtime Dependencies
+
+```bash
+python -m pip install -r projects/BWM/requirements.txt
+```
+
+The requirements install the official nuPlan devkit at the commit pinned by
+the repository. No separate nuPlan fork or manual source checkout is needed.
+
+For local test development only:
+
+```bash
+python -m pip install -r projects/BWM/requirements-dev.txt
+```
+
+#### 3. Verify Installation
+
+```bash
+python -m pip check
+python -c "
+import torch
+from omegaconf import OmegaConf
+from nuplan.common.maps.maps_datatypes import SemanticMapLayer
+print('✓ All BWM dependencies OK')
+print(f'✓ PyTorch {torch.__version__}')
+print(f'✓ CUDA available: {torch.cuda.is_available()}')
+print(f'✓ nuPlan map layers: {len(list(SemanticMapLayer))}')
+"
+```
+
+Next, follow the [BWM Usage Guide](bwm_usage.md) to prepare shared data,
+validate a layered scenario config, generate candidates, and publish
+`all_scenarios.pkl`.
+
+---
+
 ## Environment Variables
 
 we rely on NAVSIM devkit, please git clone and switch to `v1.1` branch:
@@ -228,12 +286,10 @@ source ~/.bashrc  # or source ~/.zshrc
 
 ## Environment Summary
 
-| Feature | SimEngine (`simengine`) | AlgEngine (`algengine`) |
-|---------|---------------------------|-------------------------|
-| **Python Version** | 3.9 | 3.9 |
-| **PyTorch** | 2.0.1+cu118 | 2.0.1+cu118 |
-| **Key Libs** | gsplat, ray | MMCV, MMDet3D, MMCls |
-| **Use Cases** | Simulation, Rendering, BWM | Training, Evaluation |
-| **Disk Space** | ~10 GB | ~15 GB |
-| **Install Time** | ~30 min | ~45 min (MMCV build) |
+| Feature | SimEngine (`simengine`) | AlgEngine (`algengine`) | BWM (`bwm`) |
+|---------|---------------------------|-------------------------|-------------|
+| **Python Version** | 3.9 | 3.9 | 3.9 |
+| **PyTorch** | 2.0.1+cu118 | 2.0.1+cu118 | 2.3.0 + CUDA 12.1 |
+| **Key Libs** | gsplat, ray | MMCV, MMDet3D, MMCls | nuPlan devkit, Hydra, diffusion inference |
+| **Use Cases** | Simulation, Rendering | Training, Evaluation | Scenario generation, publication |
 

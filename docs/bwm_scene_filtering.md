@@ -1,7 +1,10 @@
-# SceneGen 场景质量过滤机制 / Scene Quality Filtering Mechanism
+# BWM 场景质量过滤机制 / Scene Quality Filtering Mechanism
 
 > 本文档描述 `pipeline_w_opt.py` 生成路径上，对扩散模型产生的候选场景所施加的多级级联过滤规则。  
 > This document describes the multi-stage cascaded filtering rules applied to candidate scenes produced by the diffusion model in `pipeline_w_opt.py`.
+
+For the end-to-end public workflow, see the
+[BWM Usage Guide](bwm_usage.md).
 
 ---
 
@@ -85,10 +88,12 @@ $$
 | 有效点数 | 处理方式 |
 |----------|----------|
 | $= 0$ | NC、DAC 强制赋值 $0.0$，不进行后续计算 |
-| $\in [1, 2]$ | NC、DAC 降至 $0.1$，不进行后续计算 |
+| $\in [1, 2]$ | NC、DAC 设为 $0.1$，记录警告，不进行后续计算 |
 | $\geq 3$ | 正常进入 NC / DAC 计算流程 |
 
-有效点数为 0 或不足 3 的轨迹，在最终门控中必然被过滤（因为 $0.0$ 和 $0.1$ 均不满足 $> 0$）。
+有效点数为 0 的轨迹会在最终门控中被过滤。当前实现中，1–2 个
+有效点得到的 $0.1$ 满足 Stage 7 的 `> 0` 数值门槛，因此不会仅因
+点数不足而被自动过滤；这是当前代码行为，并非 `>= 3` 的硬门槛。
 
 ---
 
@@ -185,7 +190,7 @@ $$
 | 1 | `feature_processor.py` | Agent 有效帧数 | `valid_frames < 5` | Agent 不进入 scene\_tensor |
 | 2 | `nuplan_utils.py` | 动态车辆判断 | 累积位移 $\leq 3.0\,\text{m}$ | 不作为攻击车辆候选 |
 | 3 | `scene_generator_v2.py` | 空间邻近度 | 横向 $> 5\,\text{m}$ 或纵向 $> 15\,\text{m}$ | 不进入候选集；集合为空则跳过推理 |
-| 4 | `example_usage.py` | 轨迹有效点数 | 点数 $= 0$ → score=0；点数 $< 3$ → score=0.1 | 必然被 Stage 7 过滤 |
+| 4 | `example_usage.py` | 轨迹有效点数 | 点数 $= 0$ → score=0；点数 $< 3$ → score=0.1 | 0 点时丢弃；1–2 点记录警告但可通过数值门槛 |
 | 5 | `standalone_metrics.py` | NC 无碰撞约束 | 有责碰撞机动车 → NC=0；其他 → NC=0.5 | NC $\leq 0$ 则场景丢弃 |
 | 6 | `standalone_metrics.py` | DAC 可驾驶区域合规 | 完全驶出 → DAC=0；重叠率 $< 0.8$ → DAC=overlap | DAC $\leq 0$ 则场景丢弃 |
 | 7 | `pipeline_w_opt.py` | 最终通过门控 | NC $> 0$ 且 DAC $> 0$，早停机制 | 整个场景丢弃，不保存 |
@@ -274,10 +279,13 @@ Prior to metric computation, the number of valid trajectory points is checked:
 | Valid Point Count | Handling |
 |-------------------|----------|
 | $= 0$ | NC and DAC forced to $0.0$; no further computation |
-| $\in [1, 2]$ | NC and DAC set to $0.1$; no further computation |
+| $\in [1, 2]$ | NC and DAC set to $0.1$ with a warning; no further computation |
 | $\geq 3$ | Proceeds to NC / DAC computation |
 
-Trajectories with zero or fewer than 3 valid points will inevitably be rejected by the final gate (since $0.0$ and $0.1$ do not satisfy $> 0$).
+Trajectories with zero valid points are rejected by the final gate. In the
+current implementation, a 1–2 point trajectory receives $0.1$, which satisfies
+the Stage 7 `> 0` numeric threshold, so insufficient point count alone does
+not reject it. This documents current behavior rather than a `>= 3` hard gate.
 
 ---
 
@@ -372,7 +380,7 @@ The check is executed **sequentially per agent with early termination**: the mom
 | 1 | `feature_processor.py` | Agent temporal validity | `valid_frames < 5` | Agent excluded from scene tensor |
 | 2 | `nuplan_utils.py` | Dynamic vehicle selection | Cumulative displacement $\leq 3.0\,\text{m}$ | Excluded from attack candidates |
 | 3 | `scene_generator_v2.py` | Spatial proximity | Lateral $> 5\,\text{m}$ or longitudinal $> 15\,\text{m}$ | Excluded; empty set skips inference |
-| 4 | `example_usage.py` | Valid trajectory points | Count $= 0$ → score=0; Count $< 3$ → score=0.1 | Inevitably rejected at Stage 7 |
+| 4 | `example_usage.py` | Valid trajectory points | Count $= 0$ → score=0; Count $< 3$ → score=0.1 | Rejected at 0; 1–2 points warn but can pass the numeric gate |
 | 5 | `standalone_metrics.py` | No Collision (NC) | At-fault collision with vehicle → NC=0; other → NC=0.5 | NC $\leq 0$: scenario discarded |
 | 6 | `standalone_metrics.py` | Drivable Area Compliance (DAC) | Fully off-road → DAC=0; overlap $< 0.8$ → DAC=overlap | DAC $\leq 0$: scenario discarded |
 | 7 | `pipeline_w_opt.py` | Final acceptance gate | NC $> 0$ and DAC $> 0$, with early termination | Entire scenario discarded |
