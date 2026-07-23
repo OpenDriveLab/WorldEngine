@@ -1,3 +1,0 @@
-convert_to_float:
-  _target_: nuplan_extent.planning.training.data_augmentation.reset_v.ResetVAugmentor
-  _convert_: 'all'
