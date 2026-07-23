@@ -235,3 +235,27 @@ def test_repository_example_composes_with_bwm_temporal_settings():
             / "navtrain_50pct_ep_1pct.yaml"
         ).resolve()
     )
+
+
+def test_entrypoint_defaults_to_repository_legacy_config():
+    config_loader = _load_config_loader()
+
+    loaded = config_loader.load_entrypoint_config()
+
+    assert loaded.mode == "legacy"
+    assert loaded.source == config_loader.LEGACY_CONFIG_PATH.resolve()
+    assert loaded.config.data_type == "navtrain_ep_per1"
+    assert loaded.config.num_history_frames == 4
+    assert loaded.config.num_future_frames == 16
+
+
+def test_entrypoint_selects_layered_scenario_config():
+    config_loader = _load_config_loader()
+    scenario_path = "projects/BWM/configs/scenarios/navtrain_50pct_ep_1pct.yaml"
+
+    loaded = config_loader.load_entrypoint_config(scenario_path)
+
+    assert loaded.mode == "layered"
+    assert loaded.source == (WORLDENGINE_ROOT / scenario_path).resolve()
+    assert loaded.config.scenario_name == "navtrain_50pct_ep_1pct"
+    assert loaded.config.num_future_frames == 16

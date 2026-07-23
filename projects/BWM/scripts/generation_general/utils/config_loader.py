@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from omegaconf import DictConfig, OmegaConf
 
@@ -11,10 +11,27 @@ from omegaconf import DictConfig, OmegaConf
 WORLDENGINE_ROOT = Path(__file__).resolve().parents[5]
 BWM_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = BWM_ROOT / "configs" / "default.yaml"
+LEGACY_CONFIG_PATH = (
+    BWM_ROOT
+    / "scripts"
+    / "generation_general"
+    / "configs"
+    / "v2_with_opt"
+    / "navtrain_hydramdp_50pct_rare"
+    / "navtrain_50pct_ep_1pct.yaml"
+)
 
 
 class ConfigError(ValueError):
     """Raised when BWM configuration composition is invalid."""
+
+
+class LoadedGenerationConfig(NamedTuple):
+    """Configuration selected for a BWM pipeline invocation."""
+
+    config: DictConfig
+    mode: str
+    source: Path
 
 
 def _resolve_path(path: str | Path, repo_root: Path) -> Path:
@@ -68,3 +85,17 @@ def load_generation_config(
 
     cfg.scene_filter_path = str(scene_filter_path)
     return OmegaConf.merge(cfg, selection, override_cfg)
+
+
+def load_entrypoint_config(
+    scenario_config_path: str | Path | None = None,
+) -> LoadedGenerationConfig:
+    """Select the legacy default or compose an explicit layered scenario."""
+    if scenario_config_path is None:
+        source = LEGACY_CONFIG_PATH.resolve()
+        config = _load_config_file(source, "Legacy")
+        return LoadedGenerationConfig(config, "legacy", source)
+
+    source = _resolve_path(scenario_config_path, WORLDENGINE_ROOT)
+    config = load_generation_config(scenario_config_path)
+    return LoadedGenerationConfig(config, "layered", source)

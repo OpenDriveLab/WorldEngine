@@ -1,7 +1,8 @@
 """
-Main pipeline entry point for SceneGen data processing and generation.
+Main pipeline entry point for BWM data processing and generation.
 Supports three modes: scenario-based, database-based, and road block-based processing.
 """
+import argparse
 import sys
 import os
 import pickle
@@ -9,6 +10,13 @@ import copy
 import logging
 import datetime
 import shutil
+from pathlib import Path
+
+# Make repository-local BWM packages importable regardless of the caller's cwd.
+BWM_ROOT = Path(__file__).resolve().parents[2]
+if str(BWM_ROOT) not in sys.path:
+    sys.path.insert(0, str(BWM_ROOT))
+
 from omegaconf import DictConfig, OmegaConf
 import torch
 from torch.cuda.amp import autocast
@@ -20,6 +28,7 @@ from nuplan.planning.script.builders.model_builder import build_torch_module_wra
 from nuplan.common.maps.nuplan_map.map_factory import get_maps_api
 from nuplan.database.nuplan_db_orm.nuplandb import NuPlanDB
 from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
+from utils.config_loader import ConfigError, load_entrypoint_config
 
 is_task_type_need_attach = {
     'scenario_copy': False,
@@ -379,12 +388,82 @@ def generate_valid_scenarios(scene_tensor_wrapper, model, tasks, map_api, data_r
 
 
 
-def main():
-    # Load configuration
-    cfg_path = '/inspire/hdd/project/roboticsystem2/wangcaojun-240208020180/repo-wcj/WorldEngine/projects/SceneGen/scripts/generation_general/configs/v2_with_opt/navtrain_hydramdp_50pct_rare/navtrain_50pct_ep_1pct.yaml'
-    with open(cfg_path, 'r') as f:
-        cfg = OmegaConf.load(f)
-    
+RUNTIME_CONFIG_KEYS = (
+    "checkpoint",
+    "scenario_builder.data_root",
+    "scenario_builder.map_root",
+    "scenario_builder.sensor_root",
+)
+
+
+def parse_args(argv=None):
+    """Parse the small public CLI for the BWM generation pipeline."""
+    parser = argparse.ArgumentParser(description="Run the BWM generation pipeline.")
+    parser.add_argument(
+        "--config",
+        help="Repository-relative path to a layered BWM scenario YAML.",
+    )
+    parser.add_argument(
+        "--validate-config",
+        action="store_true",
+        help="Load and summarize configuration without starting generation.",
+    )
+    return parser.parse_args(argv)
+
+
+def _display_value(value):
+    return "<unset>" if value is None else value
+
+
+def print_config_summary(loaded):
+    """Print a deterministic, side-effect-free summary of a loaded config."""
+    cfg = loaded.config
+    missing_runtime = [
+        key for key in RUNTIME_CONFIG_KEYS if OmegaConf.select(cfg, key) is None
+    ]
+    print("=== BWM Configuration ===")
+    print(f"mode: {loaded.mode}")
+    print(f"source: {loaded.source}")
+    print(f"scenario_name: {_display_value(cfg.get('scenario_name'))}")
+    print(f"data_type: {_display_value(cfg.get('data_type'))}")
+    print(f"scene_filter_path: {_display_value(cfg.get('scene_filter_path'))}")
+    print(f"log_names_count: {len(cfg.get('log_names') or [])}")
+    print(f"tokens_count: {len(cfg.get('tokens') or [])}")
+    print(
+        "num_history_frames: "
+        f"{_display_value(cfg.get('num_history_frames'))}"
+    )
+    print(
+        "num_future_frames: "
+        f"{_display_value(cfg.get('num_future_frames'))}"
+    )
+    print(
+        "runtime_unset: "
+        + (", ".join(missing_runtime) if missing_runtime else "none")
+    )
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        loaded = load_entrypoint_config(args.config)
+    except ConfigError as error:
+        print(f"Configuration error: {error}", file=sys.stderr)
+        return 2
+
+    if loaded.mode == "legacy":
+        print(
+            "Using legacy BWM configuration; pass --config to use "
+            "a layered scenario."
+        )
+
+    if args.validate_config:
+        print_config_summary(loaded)
+        return 0
+
+    cfg = loaded.config
+    cfg_path = loaded.source
+
     # Setup logging
     log_dir = cfg.get('log_dir', './logs')
     log_filename = f"{cfg.get('task_type', None)}-{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
@@ -400,8 +479,9 @@ def main():
     process_database_based_approach(cfg, model, feature_builder)
     
     print("=== Pipeline Completed Successfully ===")
+    return 0
 
 
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    raise SystemExit(main())
 
