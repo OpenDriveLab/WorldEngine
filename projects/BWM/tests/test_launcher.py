@@ -92,7 +92,7 @@ def test_rejects_missing_or_unknown_subcommand(tmp_path, arguments):
     result, captured = _run_launcher(tmp_path, *arguments)
 
     assert result.returncode == 2
-    assert "Usage: scripts/run_bwm.sh {validate|generate}" in result.stderr
+    assert "Usage: scripts/run_bwm.sh {validate|generate|publish}" in result.stderr
     assert captured == []
 
 
