@@ -99,6 +99,61 @@ scene_filter_path: projects/AlgEngine/configs/path/to/my_scene_filter.yaml
 Use a safe, unique `scenario_name`. It becomes both the staging directory
 name and the published SimEngine scenario directory name.
 
+### Generation Budgets
+
+The default config runs two tasks for each selected base scene, in this order:
+
+| Task | Maximum attempts | Maximum accepted scenarios |
+|------|------------------|----------------------------|
+| `goal_conditional_copy_with_noise` | 30 | 7 |
+| `intent_attack_with_goal_selection` | 20 | 3 |
+
+Each task stops when it reaches either limit. An attempt includes candidates
+that cannot be generated, fail quality checks, or encounter a recoverable
+error; accepted scenarios have passed the existing NC/DAC checks. Defaults
+therefore allow up to 50 attempts and 10 accepted scenarios per base scene,
+but do not guarantee 10 successes. The budgets reset for each base scene.
+
+For a normal run, inherit these defaults without adding any fields. To
+change a budget, add only the desired overrides to your **BWM scenario
+YAML**. For example, append:
+
+```yaml
+generation:
+  tasks:
+    goal_conditional_copy_with_noise:
+      max_attempts: 10
+      max_success: 2
+```
+
+This changes the first task to 10 attempts and 2 accepted scenarios. The
+second task still inherits 20 and 3. Task execution order is fixed regardless
+of YAML key order. Both limits must be non-negative integers; setting either
+limit to `0` skips that task. Omitted values inherit from the default config.
+
+These settings control repeated candidate generation. `model.diffuser.steps`
+controls the diffusion steps **inside one inference call** and remains 32 by
+default. Generation processes scenes and tasks sequentially with one loaded
+model; this entry point does not provide a worker-pool setting.
+
+### Saving Results
+
+`save_scenario_description` defaults to `true`, so accepted scenarios are
+saved to the canonical staging PKL for publication and rollout. For a
+diagnostic run, append this to your BWM scenario YAML:
+
+```yaml
+save_scenario_description: false
+```
+
+Generation, metric checks, logs, and visualizations still run, but the final
+scene PKL is not written. This option does not reduce inference work or
+delete existing files. A fresh run with saving disabled produces no scene
+PKLs to publish. Use a new `scenario_name` for diagnostics or changed budgets:
+existing canonical staging outputs are skipped even when saving is disabled.
+
+### Data Paths
+
 Common paths that may be overridden are:
 
 ```yaml
@@ -122,15 +177,22 @@ scripts/run_bwm.sh validate \
 ```
 
 Validation composes both configuration layers, loads the referenced
-SceneFilter, anchors repository-relative paths, checks required runtime
-inputs, and reports the selected log/token counts. A valid configuration
-ends with:
+SceneFilter, checks generation controls and required runtime inputs, anchors
+repository-relative paths, and reports the selected log/token counts.
+Inspect the effective budgets and saving flag before generation. With
+defaults, the summary includes:
 
 ```text
+generation_execution: sequential
+generation.tasks.goal_conditional_copy_with_noise: max_attempts=30, max_success=7
+generation.tasks.intent_attack_with_goal_selection: max_attempts=20, max_success=3
+save_scenario_description: true
 runtime_unset: none
 ```
 
-Validation does not load the model or generate files.
+Validation does not load the model or generate files. Invalid budget values,
+unknown task names, and non-boolean saving flags are rejected before model
+loading. The same effective settings are printed when generation starts.
 
 ## Generate Scenarios
 

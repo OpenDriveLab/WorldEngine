@@ -64,6 +64,10 @@ def test_validate_config_composes_explicit_layered_scenario():
     assert "num_future_frames: 16" in result.stdout
     assert "log_names_count:" in result.stdout
     assert "tokens_count:" in result.stdout
+    assert "generation_execution: sequential" in result.stdout
+    assert "goal_conditional_copy_with_noise: max_attempts=30, max_success=7" in result.stdout
+    assert "intent_attack_with_goal_selection: max_attempts=20, max_success=3" in result.stdout
+    assert "save_scenario_description: true" in result.stdout
     expected_runtime_paths = {
         "checkpoint": "data/alg_engine/ckpts/nuplan.ckpt",
         "digitaltwin_data_root": (
@@ -136,7 +140,8 @@ def test_layered_run_rejects_missing_runtime_path_before_side_effects(tmp_path):
 def test_main_dispatches_layered_digitaltwin_root(monkeypatch):
     pipeline = _load_pipeline(monkeypatch)
     layered_root = "/worldengine/data/layered-assets"
-    layered_cfg = pipeline.OmegaConf.create(
+    layered_cfg = pipeline.OmegaConf.merge(
+        pipeline.OmegaConf.load(WORLDENGINE_ROOT / "projects/BWM/configs/default.yaml"),
         {
             "data_type": "navtrain_ep_per1",
             "digitaltwin_data_root": layered_root,

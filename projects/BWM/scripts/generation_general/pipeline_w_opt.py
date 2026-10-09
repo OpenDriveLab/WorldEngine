@@ -26,8 +26,10 @@ from nuplan.database.nuplan_db_orm.nuplandb import NuPlanDB
 from utils.checkpoint_loader import load_inference_state_dict
 from utils.config_loader import (
     ConfigError,
+    GENERATION_TASKS,
     RUNTIME_PATH_KEYS,
     load_entrypoint_config,
+    validate_generation_settings,
     validate_runtime_paths,
 )
 
@@ -225,7 +227,6 @@ def process_database_based_approach(
     map_root = cfg.scenario_builder.map_root
     selected_scenes = select_base_scenes(cfg, digitaltwin_data_root)
     print(f"Selected {len(selected_scenes)} base scenes with available assets")
-    task = ['goal_conditional_copy_with_noise', 'intent_attack_with_goal_selection']
 
     # Process each log and token pair
     for log_name, lidarpc_token in selected_scenes:
@@ -257,7 +258,7 @@ def process_database_based_approach(
         
         # Generate valid scenarios
         final_scenario_description = generate_valid_scenarios(
-            scene_tensor_wrapper, model, task, map_api, data_root, 
+            scene_tensor_wrapper, model, cfg.generation.tasks, map_api, data_root,
             openscene_data_root=cfg.openscene_data_root,
             digitaltwin_data_root=digitaltwin_data_root,
             output_dir=os.path.join(cfg.output_dir, filename_prefix)
@@ -265,7 +266,10 @@ def process_database_based_approach(
             
         # Save results and update status
         if final_scenario_description and len(final_scenario_description) > 0:
-            save_scenario_description(final_scenario_description, cfg.output_dir, filename_prefix)
+            if cfg.save_scenario_description:
+                save_scenario_description(final_scenario_description, cfg.output_dir, filename_prefix)
+            else:
+                print(f"Accepted {len(final_scenario_description)} scenarios for {filename_prefix}; scene PKL saving is disabled")
         else:
             print(f"No valid scenario description found for {filename_prefix}")
 
@@ -273,7 +277,7 @@ def process_database_based_approach(
 def generate_valid_scenarios(
     scene_tensor_wrapper,
     model,
-    tasks,
+    task_budgets,
     map_api,
     data_root,
     openscene_data_root,
@@ -293,29 +297,13 @@ def generate_valid_scenarios(
 
     final_scenario_description = {}
     
-    task_configs = [
-        {
-            'task': tasks[0],
-            'max_iterations': 30,
-            'max_success': 7,
-            'success_counter': 0
-        },
-        {
-            'task': tasks[1], 
-            'max_iterations': 20,
-            'max_success': 3,
-            'success_counter': 0
-        }
-    ]
-
-    def process_single_task(task_config, base_counter=0):
+    def process_single_task(task, budget, base_counter=0):
         """Process a single task with the given configuration."""
-        task = task_config['task']
-        max_iterations = task_config['max_iterations']
-        max_success = task_config['max_success']
-        success_counter = task_config['success_counter']
+        max_attempts = budget['max_attempts']
+        max_success = budget['max_success']
+        success_counter = 0
         
-        for i in range(max_iterations):
+        for i in range(max_attempts):
             if success_counter >= max_success:
                 break
                 
@@ -394,10 +382,11 @@ def generate_valid_scenarios(
 
     # Process each task
     total_success = 0
-    for task_config in task_configs:
-        task_config['success_counter'] = process_single_task(task_config, total_success)
-        total_success += task_config['success_counter']
-        print(f"Task {task_config['task']}: {task_config['success_counter']}/{task_config['max_success']} successful scenarios")
+    for task in GENERATION_TASKS:
+        budget = task_budgets[task]
+        successes = process_single_task(task, budget, total_success)
+        total_success += successes
+        print(f"Task {task}: {successes}/{budget['max_success']} successful scenarios")
 
     print(f"Total successful scenarios generated: {total_success}")
     return final_scenario_description
@@ -439,6 +428,11 @@ def print_config_summary(loaded):
     print(f"scene_filter_path: {_display_value(cfg.get('scene_filter_path'))}")
     print(f"log_names_count: {len(cfg.get('log_names') or [])}")
     print(f"tokens_count: {len(cfg.get('tokens') or [])}")
+    print("generation_execution: sequential")
+    for task in GENERATION_TASKS:
+        budget = cfg.generation.tasks[task]
+        print(f"generation.tasks.{task}: max_attempts={budget.max_attempts}, max_success={budget.max_success}")
+    print(f"save_scenario_description: {str(cfg.save_scenario_description).lower()}")
     print(
         "num_history_frames: "
         f"{_display_value(cfg.get('num_history_frames'))}"
@@ -460,6 +454,7 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         loaded = load_entrypoint_config(args.config)
+        validate_generation_settings(loaded.config)
         validate_runtime_paths(loaded.config)
     except ConfigError as error:
         print(f"Configuration error: {error}", file=sys.stderr)
@@ -480,6 +475,7 @@ def main(argv=None):
     print("=== Pipeline Started ===")
     print(f"Configuration loaded from: {cfg_path}")
     print(f"Logs will be saved to: {log_filepath}")
+    print_config_summary(loaded)
     
     # Setup model and feature builder
     model, feature_builder = setup_model_and_feature_builder(cfg)

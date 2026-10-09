@@ -38,7 +38,14 @@ def test_composes_layers_and_imports_only_scene_selection(tmp_path):
         "\n".join(
             [
                 "data_type: default",
-                "max_iterations: 30",
+                "generation:",
+                "  tasks:",
+                "    goal_conditional_copy_with_noise:",
+                "      max_attempts: 30",
+                "      max_success: 7",
+                "    intent_attack_with_goal_selection:",
+                "      max_attempts: 20",
+                "      max_success: 3",
                 "num_history_frames: 4",
                 "num_future_frames: 16",
                 "model:",
@@ -53,7 +60,10 @@ def test_composes_layers_and_imports_only_scene_selection(tmp_path):
         "\n".join(
             [
                 "data_type: sample",
-                "max_iterations: 20",
+                "generation:",
+                "  tasks:",
+                "    goal_conditional_copy_with_noise:",
+                "      max_attempts: 10",
                 "scene_filter_path: filters/sample.yaml",
                 "model:",
                 "  diffuser:",
@@ -80,12 +90,18 @@ def test_composes_layers_and_imports_only_scene_selection(tmp_path):
     cfg = config_loader.load_generation_config(
         "configs/scenarios/sample.yaml",
         default_config_path="configs/default.yaml",
-        overrides={"max_iterations": 1, "model": {"diffuser": {"steps": 8}}},
+        overrides={
+            "generation": {"tasks": {"goal_conditional_copy_with_noise": {"max_success": 2}}},
+            "model": {"diffuser": {"steps": 8}},
+        },
         repo_root=tmp_path,
     )
 
     assert cfg.data_type == "sample"
-    assert cfg.max_iterations == 1
+    assert cfg.generation.tasks.goal_conditional_copy_with_noise.max_attempts == 10
+    assert cfg.generation.tasks.goal_conditional_copy_with_noise.max_success == 2
+    assert cfg.generation.tasks.intent_attack_with_goal_selection.max_attempts == 20
+    assert cfg.generation.tasks.intent_attack_with_goal_selection.max_success == 3
     assert cfg.model.diffuser.steps == 8
     assert cfg.model.diffuser.hidden_dim == 256
     assert cfg.num_history_frames == 4

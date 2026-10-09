@@ -4,7 +4,17 @@
 output_dir: projects/BWM/outputs/${scenario_name}
 log_dir: projects/BWM/logs
 publish_root: data/sim_engine/scenarios/augmented
-max_iterations: 30
+# Per-base-scene budgets. Each task stops at either limit; zero skips a task.
+generation:
+  tasks:
+    goal_conditional_copy_with_noise:
+      max_attempts: 30
+      max_success: 7
+    intent_attack_with_goal_selection:
+      max_attempts: 20
+      max_success: 3
+
+# Controls final scene PKLs only; metrics and visualizations still run.
 save_scenario_description: true
 world_engine_compatible: true
 
@@ -111,9 +121,3 @@ scenario_builder:
     _target_: nuplan.planning.scenario_builder.nuplan_db.nuplan_scenario_utils.ScenarioMapping
     _convert_: all
     subsample_ratio_override: 0.5
-
-worker:
-  _target_: nuplan.planning.utils.multithreading.worker_parallel.SingleMachineParallelExecutor
-  _convert_: all
-  use_process_pool: true
-  max_workers: 36

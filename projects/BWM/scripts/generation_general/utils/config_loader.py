@@ -31,6 +31,12 @@ OUTPUT_PATH_KEYS = (
 
 REPOSITORY_PATH_KEYS = RUNTIME_PATH_KEYS + OUTPUT_PATH_KEYS
 
+# Keep execution order independent of the order of keys in scenario overrides.
+GENERATION_TASKS = (
+    "goal_conditional_copy_with_noise",
+    "intent_attack_with_goal_selection",
+)
+
 class ConfigError(ValueError):
     """Raised when BWM configuration composition is invalid."""
 
@@ -85,6 +91,30 @@ def validate_runtime_paths(cfg: DictConfig) -> None:
         raise ConfigError(
             "Missing layered runtime paths: " + ", ".join(missing)
         )
+
+
+def validate_generation_settings(cfg: DictConfig) -> None:
+    """Check generation controls before loading the model or creating outputs."""
+    if "max_iterations" in cfg:
+        raise ConfigError("Use generation.tasks.<task>.max_attempts for generation budgets")
+    if "worker" in cfg:
+        raise ConfigError("Unsupported BWM setting 'worker': generation runs sequentially")
+    generation = cfg.get("generation")
+    if not isinstance(generation, (dict, DictConfig)) or set(generation) != {"tasks"}:
+        raise ConfigError("generation must contain a tasks mapping")
+    tasks = generation.get("tasks")
+    if not isinstance(tasks, (dict, DictConfig)) or set(tasks) != set(GENERATION_TASKS):
+        raise ConfigError("generation.tasks must contain exactly: " + ", ".join(GENERATION_TASKS))
+    for task in GENERATION_TASKS:
+        budget = tasks[task]
+        prefix = f"generation.tasks.{task}"
+        if not isinstance(budget, (dict, DictConfig)) or set(budget) != {"max_attempts", "max_success"}:
+            raise ConfigError(f"{prefix} must contain max_attempts and max_success")
+        for key in ("max_attempts", "max_success"):
+            if type(budget[key]) is not int or budget[key] < 0:
+                raise ConfigError(f"{prefix}.{key} must be a non-negative integer")
+    if type(cfg.get("save_scenario_description")) is not bool:
+        raise ConfigError("save_scenario_description must be true or false")
 
 
 def _load_config_file(path: Path, label: str) -> DictConfig:

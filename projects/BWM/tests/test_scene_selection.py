@@ -48,7 +48,8 @@ def generation(pipeline, monkeypatch, tmp_path):
 
 
 def make_config(tmp_path, selection, source):
-    cfg = OmegaConf.create({
+    defaults = Path(__file__).resolve().parents[1] / "configs/default.yaml"
+    cfg = OmegaConf.merge(OmegaConf.load(defaults), {
         "scenario_builder": {"data_root": "unused", "map_root": "unused"},
         "openscene_data_root": "unused", "output_dir": str(tmp_path / "outputs"),
         "num_history_frames": 4, "num_future_frames": 16,
