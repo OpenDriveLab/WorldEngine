@@ -25,9 +25,13 @@ class MapObjectWrapper:
     def __init__(self, map_object, object_type_name, offset=None, rotation_matrix=None):
         self.map_object = map_object
         
-        # Extract coordinates from the polygon
+        # Match MapVectorBuilder's training inputs: lane centerlines and area polygons.
+        if object_type_name in ("LANE", "LANE_CONNECTOR"):
+            source_coords = map_object.baseline_path.linestring.coords
+        else:
+            source_coords = map_object.polygon.exterior.coords
         coords_list = []
-        for coord in map_object.polygon.exterior.coords:
+        for coord in source_coords:
             x, y = coord[0], coord[1]
             # Convert to relative coordinates by subtracting offset (like scenario approach)
             if offset is not None:
