@@ -183,6 +183,35 @@ def save_scenario_description(scenario_description, output_dir, filename_prefix)
         print(f"Saved scenario description to {output_file}")
 
 
+def select_base_scenes(cfg, digitaltwin_data_root):
+    """Select available (log, token) pairs using independent SceneFilter allowlists."""
+    if cfg.get('scene_filter_path'):
+        scene_filter_cfg = OmegaConf.load(cfg.scene_filter_path)
+    else:
+        scene_filter_cfg = cfg
+
+    config_logs = scene_filter_cfg.get('log_names')
+    config_tokens = scene_filter_cfg.get('tokens')
+    if config_logs is None and config_tokens is None:
+        raise ConfigError("SceneFilter must define log_names or tokens")
+    # None means unrestricted; an explicit empty list must select no scenes.
+    config_logs = set(config_logs) if config_logs is not None else None
+    config_tokens = set(config_tokens) if config_tokens is not None else None
+
+    selected_scenes = []
+    for folder_name in os.listdir(digitaltwin_data_root):
+        video_scene_dict_path = os.path.join(digitaltwin_data_root, folder_name, "video_scene_dict.pkl")
+        if not os.path.isfile(video_scene_dict_path):
+            continue
+        log_name, lidarpc_token = folder_name.rsplit('-', 1)
+        if config_logs is not None and log_name not in config_logs:
+            continue
+        if config_tokens is not None and lidarpc_token not in config_tokens:
+            continue
+        selected_scenes.append((log_name, lidarpc_token))
+    return selected_scenes
+
+
 def process_database_based_approach(
     cfg,
     model,
@@ -194,31 +223,12 @@ def process_database_based_approach(
 
     data_root = cfg.scenario_builder.data_root
     map_root = cfg.scenario_builder.map_root
-
-    # Load token filter from scene_filter_path if provided, else fall back to cfg.tokens
-    if hasattr(cfg, 'scene_filter_path') and cfg.scene_filter_path:
-        scene_filter_cfg = OmegaConf.load(cfg.scene_filter_path)
-        config_tokens = set(scene_filter_cfg.tokens) if scene_filter_cfg.get('tokens') else None
-    else:
-        config_tokens = set(cfg.tokens) if hasattr(cfg, 'tokens') and cfg.tokens else None
-
-    # Build (log_name, lidarpc_token) pairs from asset folder names.
-    # Folder name format: "{log_name}-{lidarpc_token}"
-    token_mapping = {}
-    for folder_name in os.listdir(digitaltwin_data_root):
-        video_scene_dict_path = os.path.join(digitaltwin_data_root, folder_name, "video_scene_dict.pkl")
-        if not os.path.exists(video_scene_dict_path):
-            continue
-        log_name, lidarpc_token = folder_name.rsplit('-', 1)
-        if config_tokens is None or lidarpc_token in config_tokens:
-            token_mapping[lidarpc_token] = log_name
-
-    lidarpc_tokens = list(token_mapping.keys())
-    log_names = list(token_mapping.values())
+    selected_scenes = select_base_scenes(cfg, digitaltwin_data_root)
+    print(f"Selected {len(selected_scenes)} base scenes with available assets")
     task = ['goal_conditional_copy_with_noise', 'intent_attack_with_goal_selection']
 
     # Process each log and token pair
-    for log_name, lidarpc_token in zip(log_names, lidarpc_tokens):
+    for log_name, lidarpc_token in selected_scenes:
     
         digitaltwin_data_folder = os.path.join(digitaltwin_data_root, f"{log_name}-{lidarpc_token}")
         filename_prefix = f"{log_name}-{lidarpc_token}"

@@ -160,7 +160,10 @@ def test_requires_scene_filter_path(tmp_path):
             repo_root=tmp_path,
         )
 
-def test_rejects_scene_filter_without_supported_selection(tmp_path):
+@pytest.mark.parametrize("selection", [
+    "has_route: true\n", "log_names: null\n", "log_names: null\ntokens: null\n",
+])
+def test_rejects_scene_filter_without_supported_selection(tmp_path, selection):
     default_path = tmp_path / "default.yaml"
     scenario_path = tmp_path / "scenario.yaml"
     scene_filter_path = tmp_path / "scene_filter.yaml"
@@ -169,7 +172,7 @@ def test_rejects_scene_filter_without_supported_selection(tmp_path):
         "scene_filter_path: scene_filter.yaml\n",
         encoding="utf-8",
     )
-    scene_filter_path.write_text("has_route: true\n", encoding="utf-8")
+    scene_filter_path.write_text(selection, encoding="utf-8")
 
     config_loader = _load_config_loader()
     with pytest.raises(
@@ -181,6 +184,22 @@ def test_rejects_scene_filter_without_supported_selection(tmp_path):
             default_config_path="default.yaml",
             repo_root=tmp_path,
         )
+
+@pytest.mark.parametrize("selection_key", ["log_names", "tokens"])
+@pytest.mark.parametrize("include_null_other", [False, True])
+def test_preserves_explicit_empty_scene_selection(tmp_path, selection_key, include_null_other):
+    (tmp_path / "default.yaml").write_text("num_history_frames: 4\n", encoding="utf-8")
+    (tmp_path / "scenario.yaml").write_text("scene_filter_path: filter.yaml\n", encoding="utf-8")
+    selection = f"{selection_key}: []\n"
+    if include_null_other:
+        other_key = "tokens" if selection_key == "log_names" else "log_names"
+        selection += f"{other_key}: null\n"
+    (tmp_path / "filter.yaml").write_text(selection, encoding="utf-8")
+    cfg = _load_config_loader().load_generation_config(
+        "scenario.yaml", default_config_path="default.yaml", repo_root=tmp_path,
+    )
+    assert cfg.get(selection_key) is not None
+    assert list(cfg[selection_key]) == []
 
 @pytest.mark.parametrize(
     ("missing_file", "error_label"),

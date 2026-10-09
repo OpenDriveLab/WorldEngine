@@ -62,6 +62,22 @@ The SceneFilter remains the single source of truth for scene membership. It
 provides `log_names` and/or `tokens`; do not duplicate those lists in the BWM
 scenario YAML.
 
+Base-scene selection applies these rules:
+
+| SceneFilter selection | Eligible scenes |
+|-----------------------|-----------------|
+| Both `log_names` and `tokens` | The log and token must each belong to their respective list. |
+| Only `log_names` | Scenes belonging to those logs. |
+| Only `tokens` | Scenes with those tokens. |
+| Either list explicitly set to `[]` | No scenes. |
+| Both fields omitted or `null` | Configuration error. |
+
+An omitted or `null` field imposes no restriction on that field. The lists
+are independent allowlists, not pairs matched by list position. A selected
+scene must have `<log-name>-<lidar-token>/video_scene_dict.pkl` under
+`digitaltwin_data_root`; scenes without this asset are skipped. Existing
+canonical staging outputs are also skipped during generation.
+
 The included scenario config is:
 
 ```yaml
