@@ -22,7 +22,7 @@ from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
 from nuplan.common.actor_state.state_representation import StateSE2
 from utils.nuplan_utils import (
     EGO, extract_traffic, extract_traffic_light, extract_map_features, NUPLAN_REAL_LIDAR2EGO_ROTATION, NUPLAN_REAL_LIDAR2EGO_TRANSLATION,
-    compute_angular_velocity, CanBus, is_vehicle_moving
+    compute_angular_velocity, CanBus, is_vehicle_moving, extract_drivable_area
 )
 
 
@@ -786,6 +786,8 @@ def convert_scene_tensor_wrapper_to_scenario_description(
     )
 
     scenario_description["map_features"] = map_features
+    # Persist complete DAC geometry separately from SimEngine's lane topology.
+    metadata["drivable_area"] = extract_drivable_area(map_api, original_center)
 
     #########################################################
     # 7. Get dynamic map states

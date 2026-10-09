@@ -8,7 +8,8 @@
 
 import numpy as np
 from typing import Dict, List, Any, Union, Optional
-from shapely.geometry import Polygon, LineString
+from shapely.geometry import Polygon, LineString, shape
+from shapely.affinity import translate
 from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
 try:
     from post_processor.eval_metric.standalone_metrics import EgoTrajectory, ObjectTrack, MapInfo, AgentTrajectory
@@ -47,6 +48,10 @@ class ScenarioDataConverter:
             object_tracks_data, coord_offset=None)
 
         map_info = ScenarioDataConverter._convert_map_features(map_features_data, coord_offset=None)
+        if "drivable_area" in metadata:
+            # Native drivable geometry is authoritative. Unioning it with legacy
+            # lane outlines could fill holes or reintroduce approximate road edges.
+            map_info.drivable_areas = ScenarioDataConverter._convert_drivable_area(metadata)
 
         # 坐标系诊断日志
         if len(ego_trajectory.positions) > 0:
@@ -188,6 +193,19 @@ class ScenarioDataConverter:
         
         return object_tracks
     
+    @staticmethod
+    def _convert_drivable_area(metadata: Dict[str, Any]) -> List[Polygon]:
+        """Align serialized global nuPlan polygons with the scenario's local tracks."""
+        payload = metadata["drivable_area"]
+        if payload.get("coordinate_system") != "global":
+            raise ValueError("Expected global coordinates for drivable-area geometry")
+        geometry = shape(payload["geometry"])
+        if geometry.is_empty or geometry.geom_type not in ("Polygon", "MultiPolygon") or not geometry.is_valid:
+            raise ValueError("Expected non-empty valid drivable-area polygons")
+        offset = np.asarray(metadata["old_origin_in_current_coordinate"])
+        geometry = translate(geometry, xoff=offset[0], yoff=offset[1])
+        return [geometry] if geometry.geom_type == "Polygon" else list(geometry.geoms)
+
     @staticmethod
     def _convert_map_features(map_features: Dict[str, Any], coord_offset: np.ndarray = None) -> MapInfo:
         """

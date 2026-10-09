@@ -205,6 +205,21 @@ dynamic_map_states
 The top-level mapping key must match the scenario's `id` and `name`. BWM
 outputs use the dataset identifier `bwm.nuplan`.
 
+DAC uses the complete nuPlan `DRIVABLE_AREA` stored as GeoJSON in
+`metadata.drivable_area`, including road segments, intersections, generic
+drivable areas, and car parks. It includes whole polygons intersecting the
+500 m query window around the scene origin and preserves polygon holes.
+The geometry uses global coordinates; the metric converter applies
+`metadata.old_origin_in_current_coordinate` to align it with local tracks.
+The existing lane topology in `map_features` remains unchanged. Empty or
+invalid native geometry raises an error during export or evaluation.
+
+Older scene PKLs without this metadata still use the legacy lane-polygon
+fallback, which can omit valid areas such as parts of intersections.
+Regenerate them under a new `scenario_name` and then publish to use the
+corrected DAC geometry. Generation skips existing canonical source files;
+republishing alone does not recompute their trajectories or metadata.
+
 ## Troubleshooting
 
 ### Missing layered runtime paths

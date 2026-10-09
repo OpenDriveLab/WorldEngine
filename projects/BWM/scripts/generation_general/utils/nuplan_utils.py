@@ -13,6 +13,7 @@ import multiprocessing
 import pickle
 from shapely.geometry.linestring import LineString
 from shapely.geometry.multilinestring import MultiLineString
+from shapely.geometry import box, mapping
 from shapely.ops import unary_union
 import geopandas as gpd
 
@@ -310,6 +311,26 @@ def get_points_from_boundary(boundary, center):
     points = [(pose.x, pose.y) for pose in path]
     points = normalize_to_ego_center(points, center)
     return points
+
+
+def extract_drivable_area(map_api, initial_ego_center, radius=500):
+    """Serialize nearby native drivable polygons, including holes, in global coordinates."""
+    x, y = initial_ego_center[:2]
+    patch = box(x - radius, y - radius, x + radius, y + radius)
+    # The pinned nuPlan devkit exposes this combined vector layer through its
+    # layer accessor, but not through get_proximal_map_objects(). It includes
+    # road segments, intersections, generic drivable areas, and car parks.
+    layer = map_api._get_vector_map_layer(SemanticMapLayer.DRIVABLE_AREA)
+    indices = layer.sindex.query(patch, predicate="intersects")
+    # Keep whole intersecting polygons: clipping would create artificial road edges.
+    geometry = unary_union(layer.geometry.iloc[indices])
+    if geometry.is_empty or geometry.geom_type not in ("Polygon", "MultiPolygon") or not geometry.is_valid:
+        raise ValueError(f"No valid nuPlan drivable-area polygons near ({x}, {y})")
+    return {
+        "source": "nuplan.DRIVABLE_AREA",
+        "coordinate_system": "global",
+        "geometry": mapping(geometry),
+    }
 
 
 def extract_map_features(map_api, initial_ego_center, radius=500):
