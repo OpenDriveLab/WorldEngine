@@ -183,9 +183,16 @@ def get_goal_point(example_traj, rg, validity):
 
     random_index = true_indices[torch.randint(0, true_indices.size(0), (1,))].squeeze()
 
-    goal_point = positions_tensor[random_index[0], min(random_index[1]-1, 0)]
-    next_point = positions_tensor[random_index[0], min(random_index[1]-1, 0)+1]
-    goal_angle = torch.atan2(next_point[1]-goal_point[1], next_point[0]-goal_point[0])
+    route_idx, point_idx = random_index.tolist()
+    polyline = positions_tensor[route_idx]
+    goal_point = polyline[point_idx]
+    # Keep the sampled goal position; use a neighboring segment only for heading.
+    if len(polyline) > 1:
+        segment_start = min(point_idx, len(polyline) - 2)
+        tangent = polyline[segment_start + 1] - polyline[segment_start]
+        goal_angle = torch.atan2(tangent[1], tangent[0])
+    else:
+        goal_angle = torch.atan2(yaw_sin, yaw_cos)
     angle_cos, angle_sin = torch.cos(goal_angle), torch.sin(goal_angle)
     vx, vy = velocity*angle_cos, velocity*angle_sin
     dim = attack_traj[0,-2:]
@@ -246,16 +253,14 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
         }
         return infos
         
-    # Step 2: 为ego车设定终点
-    ego_perturbation_real = torch.randn(2, device=device) * 1.0  # 1m扰动范围
-    ego_perturbation_normalized = ego_perturbation_real / (2.0 * 52.0) 
-    scene_tensor_features.tensor[0, -1, :2] += ego_perturbation_normalized
-    scene_tensor_features.validity[0, -1] = 1
-
-    # Step 3: 确定要控制的车辆列表
-    controlled_vehicles = filter_nearby_vehicles(scene_tensor_features, dynamic_vehicle_indices)
+    # Step 2: Select vehicles with a real final-frame goal. Incomplete tracks
+    # remain in log replay, preserving their original states and validity.
+    controlled_vehicles = [
+        idx for idx in filter_nearby_vehicles(scene_tensor_features, dynamic_vehicle_indices)
+        if scene_tensor_features.validity[idx, -1] > 0.5
+    ]
     if not controlled_vehicles:
-        print("警告：场景中没有自车外可控制的车辆，生成失败")
+        print("Warning: No controllable non-ego vehicles with a valid final frame; generation failed")
         task_mask[:, :5, :] = 1
         scenario_valid = False
         infos = {
@@ -265,6 +270,11 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
         }
         return infos
 
+    # Step 3: Set the ego vehicle's goal after confirming there is a candidate.
+    ego_perturbation_real = torch.randn(2, device=device) * 1.0  # Gaussian perturbation with a 1 m standard deviation.
+    ego_perturbation_normalized = ego_perturbation_real / (2.0 * 52.0)
+    scene_tensor_features.tensor[0, -1, :2] += ego_perturbation_normalized
+
     # Step 4: 为控制的车辆设定终点
     for vehicle_idx in controlled_vehicles:
         if vehicle_idx >= task_mask.shape[0]:
@@ -272,7 +282,6 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
         vehicle_perturbation_real = torch.randn(2, device=device) * 1.0  # 1.0m扰动范围
         vehicle_perturbation_normalized = vehicle_perturbation_real / (2.0 * 52.0) 
         scene_tensor_features.tensor[vehicle_idx, -1, :2] += vehicle_perturbation_normalized
-        scene_tensor_features.validity[vehicle_idx, -1] = 1
 
     # Step 5: 设置task mask
     # Ego车：前5个timestep为历史 + 最后一帧为目标条件，中间部分需要生成

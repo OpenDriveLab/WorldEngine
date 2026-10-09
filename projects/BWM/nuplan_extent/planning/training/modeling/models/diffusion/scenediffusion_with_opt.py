@@ -1431,6 +1431,11 @@ class simpleDiffusion(nn.Module):
         Returns:
         x_pred (torch.Tensor): The predicted tensor.
         """
+        # Routes belong to this input map and batch. Reuse them only within
+        # this sampling call, including its repeated optimization steps.
+        self.routes_tensor = None
+        self.routes_mask = None
+
         use_extrapolate = os.environ.get('EXTRAPOLATE', False)
         if use_extrapolate:
             print('extrapolate')
