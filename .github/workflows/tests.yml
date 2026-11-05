@@ -9,7 +9,7 @@ on:
 jobs:
   syntax-check:
     name: Python Syntax Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     strategy:
       matrix:
         python-version: ["3.8", "3.9"]
@@ -30,7 +30,7 @@ jobs:
 
   import-check:
     name: Import Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -54,7 +54,7 @@ jobs:
   # This is a placeholder for future integration with self-hosted runners
   integration-tests:
     name: Integration Tests (Placeholder)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -74,7 +74,7 @@ jobs:
 
   documentation-build:
     name: Check Documentation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
