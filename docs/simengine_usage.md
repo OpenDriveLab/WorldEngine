@@ -71,10 +71,12 @@ For large-scale data generation:
 ```bash
 export WORLDENGINE_ROOT=/path/to/WorldEngine
 
-cd  projects/SimEngine
-bash scripts/run_ray_distributed_rollout.sh \
-    $WORLDENGINE_ROOT/projects/AlgEngine/configs/worldengine/e2e_vadv2_50pct.py \
-    $WORLDENGINE_ROOT/data/alg_engine/ckpts/e2e_vadv2_50pct_ep8.pth \
+# The exporter expects these parent directories to exist.
+mkdir -p "$WORLDENGINE_ROOT/data/alg_engine/openscene-synthetic/"{meta_datas,pdms_pkl,sensor_blobs}
+
+bash "$WORLDENGINE_ROOT/projects/SimEngine/scripts/run_ray_distributed_rollout.sh" \
+    "$WORLDENGINE_ROOT/projects/AlgEngine/configs/worldengine/e2e_vadv2_50pct.py" \
+    "$WORLDENGINE_ROOT/data/alg_engine/ckpts/e2e_vadv2_50pct_ep8.pth" \
     e2e_vadv2_50pct \
     navtrain_50pct_collision \
     navtrain
@@ -84,14 +86,71 @@ bash scripts/run_ray_distributed_rollout.sh \
 1. `<config>`: Model configuration file
 2. `<checkpoint>`: Trained model checkpoint
 3. `<model_name>`: Experiment name (creates output folder)
-4. `<data_type>`: Scenario split (e.g., `navtrain_50pct_collision`). Must match a directory under `data/sim_engine/scenarios/original/`
+4. `<data_type>`: Scenario directory name (e.g., `navtrain_50pct_collision`). The launcher reads `data/sim_engine/scenarios/original/<data_type>/all_scenarios.pkl` by default. For BWM inputs, see [Rollouts from BWM Scenarios](#rollouts-from-bwm-scenarios).
 5. `<asset_name>` (optional): Asset folder name under `data/sim_engine/assets/`. Defaults to `<data_type>` if not provided
 
 **Features:**
 - Distributes scenarios across 8 GPUs (8 splits)
 - Each GPU processes 1/8 of scenarios in parallel
-- Auto-merges results at the end
+- Automatically merges results and exports an AlgEngine dataset at the end
 - Resumes from previous runs (`ENABLE_RESUME=true`)
+
+The output directory is
+`$WORLDENGINE_ROOT/experiments/closed_loop_exps/<model_name>/<data_type>_NR/`.
+`asset_name` selects the rendering assets; it does not change the output name.
+
+After a successful run, continue with
+[Verify the Exported Rollout Dataset](algengine_usage.md#verify-the-exported-rollout-dataset)
+and configure fine-tuning. Manual merge and export commands below are for
+processing existing results separately. Resume skips completed simulation
+scenarios, but export is not idempotent: an existing export with the same
+dataset name causes `FileExistsError`.
+
+### Rollouts from BWM Scenarios
+
+First [generate and publish BWM scenarios](bwm_usage.md#generate-scenarios).
+For a job named `my_scenario`, the input is
+`data/sim_engine/scenarios/augmented/my_scenario/all_scenarios.pkl`.
+
+The current rollout launcher selects `original` or `augmented` through its
+`DATAFILE_FOLDER_PATH` assignment, rather than a command-line argument.
+Before launching a BWM run, edit that assignment in
+`projects/SimEngine/scripts/run_ray_distributed_rollout.sh` to:
+
+```bash
+DATAFILE_FOLDER_PATH="data/sim_engine/scenarios/augmented/${DATA_TYPE}"
+```
+
+Then run the published scenario set with the original base scene assets:
+
+```bash
+export WORLDENGINE_ROOT=/path/to/WorldEngine
+mkdir -p "$WORLDENGINE_ROOT/data/alg_engine/openscene-synthetic/"{meta_datas,pdms_pkl,sensor_blobs}
+
+bash "$WORLDENGINE_ROOT/projects/SimEngine/scripts/run_ray_distributed_rollout.sh" \
+    "$WORLDENGINE_ROOT/projects/AlgEngine/configs/worldengine/e2e_vadv2_50pct.py" \
+    "$WORLDENGINE_ROOT/data/alg_engine/ckpts/e2e_vadv2_50pct_ep8.pth" \
+    e2e_vadv2_50pct \
+    my_scenario \
+    navtrain
+```
+
+Here `my_scenario` is the BWM `scenario_name`, and `navtrain` selects the
+base assets under `data/sim_engine/assets/navtrain/assets`. Adjust the
+asset name to match the corpus used during BWM generation.
+
+Rollout uses NR mode: other agents follow the trajectories stored in the
+input scenario, including BWM-generated trajectories, while AlgEngine
+controls ego in closed loop. The launcher computes dense rewards and
+automatically merges and exports results:
+
+- Rollout directory: `$WORLDENGINE_ROOT/experiments/closed_loop_exps/e2e_vadv2_50pct/my_scenario_NR/`
+- Exported dataset name: `e2e_vadv2_50pct_my_scenario_NR_<YYMMDD>`
+
+Use that exported name in the BWM rollout fine-tuning config, following
+[AlgEngine Fine-Tuning Configuration](algengine_usage.md#fine-tuning-configuration).
+Restore the launcher's `original/${DATA_TYPE}` input path before using it
+for original scenarios again.
 
 ### Customizing Rollout Splits
 
@@ -306,28 +365,50 @@ Converted scenarios can be directly used for SimEngine simulation.
 
 ### Merge Distributed Results
 
-After distributed simulation, merge results:
-(Run Automatically)
+The distributed rollout and testing launchers already merge results. Use
+this command only when merging existing split outputs separately. The
+example follows the scenario set used in
+[AlgEngine Fine-Tuning](algengine_usage.md#prerequisites-generating-rollouts-with-simengine).
+
 ```bash
 conda activate simengine
+ROLLOUT_PATH="$WORLDENGINE_ROOT/experiments/closed_loop_exps/e2e_vadv2_50pct/navtrain_vadv2_50pct_rare_NR"
 
-python projects/SimEngine/scripts/merge_simulation_results.py \
-    --test_path $WORLDENGINE_ROOT/experiments/closed_loop_exps/e2e_vadv2_50pct/navtrain_ep_per1_NR  \
+python "$WORLDENGINE_ROOT/projects/SimEngine/scripts/merge_simulation_results.py" \
+    --test_path "$ROLLOUT_PATH" \
     --react_type NR
 ```
 
 ### Export OpenScene Format Data
 
-Export simulation data for training:
+The rollout launcher automatically exports after merging, with a `YYMMDD`
+suffix from the system date at export time. After a successful automatic
+export, proceed directly to
+[dataset verification](algengine_usage.md#verify-the-exported-rollout-dataset).
+
+For an existing merged rollout that has not been exported, use this manual
+command. Choose an unused suffix; `manual_v1` is an example:
 
 ```bash
 conda activate simengine
+ROLLOUT_PATH="$WORLDENGINE_ROOT/experiments/closed_loop_exps/e2e_vadv2_50pct/navtrain_vadv2_50pct_rare_NR"
+mkdir -p "$WORLDENGINE_ROOT/data/alg_engine/openscene-synthetic/"{meta_datas,pdms_pkl,sensor_blobs}
 
-python projects/SimEngine/scripts/export_simulation_data.py \
-    --test_path $WORLDENGINE_ROOT/experiments/closed_loop_exps/e2e_vadv2_50pct/navtrain_ep_per1_NR 
+python "$WORLDENGINE_ROOT/projects/SimEngine/scripts/export_simulation_data.py" \
+    --test_path "$ROLLOUT_PATH" \
+    --appendix manual_v1
 ```
 
-**Output:** `data/alg_engine/openscene-synthetic/`
+Pass an absolute `--test_path` without a trailing slash. The exporter uses
+the path directly and derives the model and run names from its last two
+components.
+
+The example creates dataset
+`e2e_vadv2_50pct_navtrain_vadv2_50pct_rare_NR_manual_v1` under each of
+`data/alg_engine/openscene-synthetic/{meta_datas,sensor_blobs,pdms_pkl}`.
+Omitting `--appendix` omits the suffix; the exporter does not add a date
+itself. Existing symlink destinations are not overwritten. A new suffix
+creates another name for the same source rollout, not a new simulation.
 
 ---
 

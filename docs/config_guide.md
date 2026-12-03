@@ -153,7 +153,7 @@ use_lora=True, lora_rank=16
 | `rlft_common_log` | Real logs | `FineTune` | `True` | `False` (default) | - |
 | `rlft_rare_log` | Real logs | `FineTune` | `False` (default) | `True` | - |
 | `rlft_rare_rollout` | Synthetic | `FineTuneSynthetic` | - | - | `folder_name`, `customized_filter="v1"` |
-| `rlft_rare_rollout_bwm` | Synthetic (multi) | `FineTuneSynthetic` | - | - | `folder_name` (4 sources), `customized_filter="v1"` |
+| `rlft_rare_rollout_bwm` | BWM / mixed rollouts | `FineTuneSynthetic` | - | - | `folder_name` (4 example sources), `customized_filter="v1"` |
 | `rlft_rare_syn_replay` | Synthetic replay | `FineTuneSynthetic` | - | - | `customized_filter="v2"`, `include_real_failures=False` |
 
 ---
@@ -184,22 +184,49 @@ Key fields:
 
 ### rlft_rare_rollout
 
-**Purpose:** RLFT using **synthetic rollout** trajectories generated from a single source.
+**Purpose:** RLFT using **synthetic rollout** trajectories. The example below
+uses a single source from original-scenario rollouts.
+
+Both `rlft_rare_rollout` and `rlft_rare_rollout_bwm` use
+`NavSimOpenSceneE2EFineTuneSynthetic`. In both configs,
+`synthetic_folder_names` selects exported rollout datasets and is passed to
+`data.train.folder_name`. The list can contain ordinary rollouts, BWM
+rollouts, or a mixture; it can have one or more entries in either config.
 
 Key fields:
+
 - `train_dataset_type = "NavSimOpenSceneE2EFineTuneSynthetic"` -- loads synthetic trajectory data
-- `synthetic_folder_names = ["e2e_vadv2_50pct_navtrain_50pct_collision_NR_250911"]` -- single synthetic source
+- `synthetic_folder_names` -- this example selects one ordinary rollout dataset:
+
+  ```python
+  synthetic_folder_names = [
+      "e2e_vadv2_50pct_navtrain_50pct_collision_NR_250911",
+  ]
+  ```
+
 - `customized_filter="v1"` -- filtering strategy for synthetic data
 - `folder_name=synthetic_folder_names` -- passed to dataset for loading
+
+The distributed rollout launcher merges and exports automatically. Follow
+[AlgEngine dataset verification](algengine_usage.md#verify-the-exported-rollout-dataset)
+to identify the exported names before updating the config. Entries are
+names under `openscene-synthetic/{meta_datas,sensor_blobs,pdms_pkl}`, not
+absolute filesystem paths.
+The dated names shown here are examples; use the exact names of your
+existing exports, including their original suffixes.
 
 ---
 
 ### rlft_rare_rollout_bwm
 
-**Purpose:** Extended version of `rare_rollout` with **multiple augmented synthetic sources** (backward-masked trajectories).
+**Purpose:** RLFT on rollouts from **Behavior World Model (BWM)** scenarios,
+optionally mixed with rollouts from original scenarios.
 
 Key fields:
-- `synthetic_folder_names` -- 4 sources covering collision, ego progress, and off-road scenarios:
+
+- `synthetic_folder_names` -- the following example combines four sources
+  covering collision, ego progress, and off-road scenarios:
+
   ```python
   synthetic_folder_names = [
       "e2e_vadv2_50pct_navtrain_50pct_collision_NR_250911",
@@ -208,8 +235,14 @@ Key fields:
       "e2e_vadv2_50pct_aug_navtrain_50pct_offroad_NR_250928",
   ]
   ```
-  PS: You need to produce your own rollouts and organize them into `data/alg_engine/openscene-synthetic`. See [SimEngine Usage Guide - Rollout Scripts](simengine_usage.md#rollout-scripts) for how to generate augmented rollouts.
+
+  Replace these examples with the exact exported names from your runs.
+  See [Rollouts from BWM Scenarios](simengine_usage.md#rollouts-from-bwm-scenarios)
+  and [AlgEngine Fine-Tuning Configuration](algengine_usage.md#fine-tuning-configuration).
 - `customized_filter="v1"` -- same filtering as `rare_rollout`
+- `folder_name=synthetic_folder_names` -- passed to the same synthetic dataset loader
+- `finetune_yaml` -- include the base scene tokens used for generation;
+  synthetic samples outside these filters are skipped
 
 ---
 

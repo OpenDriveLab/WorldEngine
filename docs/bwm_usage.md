@@ -7,6 +7,17 @@ and explicitly publish them in the SimEngine scenario format.
 
 Run all commands below from the WorldEngine repository root.
 
+## Table of Contents
+
+- [Prerequisites](#prerequisites)
+- [Configuration Model](#configuration-model)
+- [Validate Before Generation](#validate-before-generation)
+- [Generate Scenarios](#generate-scenarios)
+- [Publish for SimEngine](#publish-for-simengine)
+- [Output Contract](#output-contract)
+- [Scene Quality Filtering](#scene-quality-filtering)
+- [Troubleshooting](#troubleshooting)
+
 ## Prerequisites
 
 Create the `bwm` environment by following the
@@ -221,7 +232,7 @@ Generation applies several quality gates before accepting a candidate,
 including agent temporal validity, dynamic-vehicle movement and proximity,
 trajectory validity, no-collision (NC), and drivable-area compliance (DAC).
 Only accepted scenarios are written to the canonical source pickle.
-See [BWM Scene Quality Filtering](bwm_scene_filtering.md) for the detailed
+See [Scene Quality Filtering](#scene-quality-filtering) for the detailed
 stage-by-stage rules and current thresholds.
 
 ## Publish for SimEngine
@@ -270,6 +281,13 @@ with path.open("rb") as stream:
 print(f"Loaded {len(scenarios)} BWM scenarios")
 ```
 
+Next, follow [Rollouts from BWM Scenarios](simengine_usage.md#rollouts-from-bwm-scenarios)
+to select the published `augmented` input and run NR rollout with the base
+scene assets. After automatic rollout export, follow
+[AlgEngine dataset verification](algengine_usage.md#verify-the-exported-rollout-dataset)
+and [fine-tuning configuration](algengine_usage.md#fine-tuning-configuration)
+to train on the generated observations and rewards.
+
 ## Output Contract
 
 Every published scenario contains the fields required by SimEngine:
@@ -283,20 +301,176 @@ dynamic_map_states
 The top-level mapping key must match the scenario's `id` and `name`. BWM
 outputs use the dataset identifier `bwm.nuplan`.
 
-DAC uses the complete nuPlan `DRIVABLE_AREA` stored as GeoJSON in
-`metadata.drivable_area`, including road segments, intersections, generic
-drivable areas, and car parks. It includes whole polygons intersecting the
-500 m query window around the scene origin and preserves polygon holes.
-The geometry uses global coordinates; the metric converter applies
-`metadata.old_origin_in_current_coordinate` to align it with local tracks.
-The existing lane topology in `map_features` remains unchanged. Empty or
-invalid native geometry raises an error during export or evaluation.
+The 2 Hz OpenScene sequence is exported with `sample_rate: 10`: SimEngine
+interprets this field as a stride relative to nuPlan's 20 Hz, so each step
+advances by `10 * 0.05 = 0.5` seconds.
 
-Older scene PKLs without this metadata still use the legacy lane-polygon
-fallback, which can omit valid areas such as parts of intersections.
-Regenerate them under a new `scenario_name` and then publish to use the
-corrected DAC geometry. Generation skips existing canonical source files;
-republishing alone does not recompute their trajectories or metadata.
+BWM ego features use the nuPlan rear-axle position. On export, ego positions
+are converted to vehicle centers, matching SimEngine's `object_track`
+convention. Ego, other agents, and map features share one local origin;
+subtract `metadata.old_origin_in_current_coordinate` to recover global
+positions. SimEngine converts ego centers back to rear-axle poses before
+rendering. NC/DAC evaluation uses the exported vehicle centers directly.
+
+BWM model inputs use lane and lane-connector centerlines, matching the
+training feature builder. Stop lines and crosswalks use polygon outlines.
+The exported scenario retains lane topology in `map_features`. DAC uses the
+complete nuPlan `DRIVABLE_AREA` stored as GeoJSON in
+`metadata.drivable_area`, including road segments, intersections, generic
+drivable areas, and car parks. The geometry retains polygon holes and uses
+global coordinates; the metric converter applies
+`metadata.old_origin_in_current_coordinate` to align it with local tracks.
+
+Use a new `scenario_name` when changing generation settings or updating BWM,
+then generate and publish the new output. Generation skips existing canonical
+source files; republishing alone does not recompute trajectories or metadata.
+
+## Scene Quality Filtering
+
+The SceneFilter selects the base scenes for a generation job. The following
+checks filter agents before inference and validate generated candidates
+before they are written to staging.
+
+```text
+Feature extraction
+  → Agent temporal validity
+  → Dynamic vehicle selection
+  → Spatial proximity (skip inference if no candidates remain)
+  → Diffusion inference
+  → Trajectory valid point check
+  → No collision (NC) and drivable-area compliance (DAC)
+  → Final acceptance gate
+  → Write accepted scenarios to staging
+```
+
+### Stage 1: Agent Temporal Validity
+
+During feature extraction, vehicles, pedestrians, and cyclists with fewer
+than **5 valid frames** are excluded from the scene tensor.
+
+Implementation: `compute_features()` in
+[feature_processor.py](../projects/BWM/scripts/generation_general/processors/feature_processor.py).
+
+### Stage 2: Dynamic Vehicle Selection
+
+A vehicle is eligible for behavior modification when its cumulative
+displacement across valid positions is **greater than 3.0 m**. Displacement
+is the sum of Euclidean distances between successive valid positions;
+vehicles with fewer than two valid positions are excluded.
+
+If no vehicle passes this check, the task sets `scenario_valid=False` and
+skips inference.
+
+Implementation: `is_vehicle_moving()` in
+[nuplan_utils.py](../projects/BWM/scripts/generation_general/utils/nuplan_utils.py).
+
+### Stage 3: Spatial Proximity
+
+Dynamic candidates must be valid at the fifth frame and satisfy both
+distance limits in the ego vehicle's coordinate frame at that frame:
+
+| Distance from ego | Maximum absolute distance |
+|-------------------|---------------------------|
+| Lateral | 5.0 m |
+| Longitudinal | 15.0 m |
+
+If no candidate remains, the task sets `scenario_valid=False` and skips
+inference.
+
+Implementation: `filter_nearby_vehicles()` in
+[scene_generator_v2.py](../projects/BWM/scripts/generation_general/processors/scene_generator_v2.py).
+
+### Stage 4: Trajectory Valid Points
+
+Before computing metrics for an agent, the pipeline counts its valid
+trajectory points:
+
+| Valid points | Handling |
+|--------------|----------|
+| 0 | Set NC and DAC to `0.0`; skip metric computation. |
+| 1–2 | Set NC and DAC to `0.1`, emit a warning, and skip metric computation. |
+| 3 or more | Compute NC and DAC over continuous valid segments. |
+
+Zero valid points cause rejection at the final gate. The `0.1` fallback
+for 1–2 points satisfies the current `> 0` acceptance threshold, so these
+short trajectories can pass this gate.
+
+Implementation: `calculate_metrics_for_agent_from_sd()` in
+[example_usage.py](../projects/BWM/scripts/generation_general/post_processor/eval_metric/example_usage.py).
+
+### Stage 5: No Collision (NC)
+
+For trajectories with at least three valid points, metric computation uses
+continuous valid segments of **at least 3 points**. If no such segment
+exists, NC and DAC are both `0.0`.
+
+Within each segment, collision detection tests intersections between the
+agent's oriented bounding box and other objects at each valid timestep.
+Fault is assigned relative to the agent being evaluated:
+
+| Collision type | Condition | At fault |
+|----------------|-----------|----------|
+| Stopped track | Other object's speed is below 0.005 m/s | Yes |
+| Active front | Moving object is ahead of the evaluated agent | Yes |
+| Active lateral | Moving object is to the side or rear | No |
+
+The stopped-track condition is checked first. NC uses the lowest score
+across collisions and segments:
+
+| Outcome | NC score |
+|---------|----------|
+| At-fault collision with a vehicle, cyclist, or motorcyclist | `0.0` |
+| At-fault collision with another object type | `0.5` |
+| No at-fault collision | `1.0` |
+
+Implementation: `StandaloneMetricsCalculator` in
+[standalone_metrics.py](../projects/BWM/scripts/generation_general/post_processor/eval_metric/standalone_metrics.py).
+
+### Stage 6: Drivable-Area Compliance (DAC)
+
+At each valid timestep, DAC measures the fraction of the agent's bounding
+box area overlapping the union of drivable-area polygons:
+
+| Overlap fraction | DAC score at that timestep |
+|------------------|----------------------------|
+| 0 (completely off-road) | `0.0` |
+| Greater than 0 and below 0.8 | The overlap fraction |
+| 0.8 or greater | `1.0` (no penalty) |
+
+The final score is the minimum across timesteps and valid segments. BWM
+exports include the complete native drivable geometry for polygons
+intersecting the 500 m query window around the scene origin. Empty or invalid
+native geometry raises an error during export or evaluation.
+
+For supplied files without `metadata.drivable_area`, the metric converter
+falls back to `map_features`. This can omit valid areas such as parts of
+intersections; regenerate those files with BWM to include complete geometry.
+In this fallback path, absent drivable-area map data defaults to `1.0`.
+The no-valid-segment rejection described above still applies.
+
+Implementation: `StandaloneMetricsCalculator` in
+[standalone_metrics.py](../projects/BWM/scripts/generation_general/post_processor/eval_metric/standalone_metrics.py).
+
+### Stage 7: Final Acceptance
+
+The pipeline checks ego and the controlled agents returned by the
+generation task. Each checked agent must satisfy **NC > 0 and DAC > 0**.
+Checks stop at the first failure, and the entire candidate is discarded.
+Passing agents receive `metric_check_passed=True` in their metadata.
+Requested agents absent from `object_track` are skipped with a warning.
+
+The threshold permits positive partial scores, including NC `0.5`, DAC
+below `0.8`, and the short-trajectory fallback of `0.1`. These are the
+current acceptance rules; passing does not require NC and DAC to equal
+`1.0`.
+
+Accepted candidates are saved in the canonical staging layout described
+under [Generate Scenarios](#generate-scenarios). Use
+[Publish for SimEngine](#publish-for-simengine) to assemble the final
+`all_scenarios.pkl`.
+
+Implementation: `metric_check()` in
+[pipeline_w_opt.py](../projects/BWM/scripts/generation_general/pipeline_w_opt.py).
 
 ## Troubleshooting
 
