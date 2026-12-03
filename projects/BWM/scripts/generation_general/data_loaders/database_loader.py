@@ -12,7 +12,6 @@ from nuplan.common.maps.nuplan_map.map_factory import get_maps_api
 from nuplan.common.actor_state.state_representation import Point2D
 from nuplan.common.maps.abstract_map import AbstractMap
 from nuplan.common.maps.maps_datatypes import SemanticMapLayer
-from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
 from utils.utils_core import NpEgoState
 from nuplan_extent.planning.training.preprocessing.feature_builders.horizon_vector_feature_builder_v2 import HorizonVectorV2
 
@@ -176,35 +175,25 @@ def get_features_from_db(
         'BICYCLE': {}
     }
     
-    # Get reference ego pose from first frame for consistent coordinate system
+    # nuPlan ego_pose is already at the rear axle. Use the first frame's
+    # rear axle as the shared local origin for ego, other agents, and the map.
     reference_ego_pose = db.lidar_pc.get(token=all_tokens[0]).ego_pose
-    
-    rear_axle_to_center_dist = get_pacifica_parameters().rear_axle_to_center
-    # Convert reference position from center to rear axle
     reference_heading = reference_ego_pose.quaternion.yaw_pitch_roll[0]
-    rear_axle_offset_x = -rear_axle_to_center_dist * np.cos(reference_heading)
-    rear_axle_offset_y = -rear_axle_to_center_dist * np.sin(reference_heading)
-    
-    reference_x = reference_ego_pose.x + rear_axle_offset_x
-    reference_y = reference_ego_pose.y + rear_axle_offset_y
+    reference_x = reference_ego_pose.x
+    reference_y = reference_ego_pose.y
     
     # Process each token
     for token in all_tokens:
         pc = db.lidar_pc.get(token=token)
         ego_pose = pc.ego_pose
         
-        # Convert ego center position to rear axle position for WorldEngine compatibility
+        # BWM ego features use rear-axle positions, as provided by nuPlan.
         ego_heading = ego_pose.quaternion.yaw_pitch_roll[0]
-        ego_rear_axle_offset_x = -rear_axle_to_center_dist * np.cos(ego_heading)
-        ego_rear_axle_offset_y = -rear_axle_to_center_dist * np.sin(ego_heading)
-        
-        ego_rear_axle_x = ego_pose.x + ego_rear_axle_offset_x
-        ego_rear_axle_y = ego_pose.y + ego_rear_axle_offset_y
-        
-        # Keep ego coordinates in global frame, only subtract offset (like scenario approach)
+
+        # Preserve global axes and translate all positions by the same origin.
         ego_state = [
-            ego_rear_axle_x - reference_x,            # x (relative to reference position only)
-            ego_rear_axle_y - reference_y,            # y (relative to reference position only)  
+            ego_pose.x - reference_x,                 # rear-axle x relative to the origin
+            ego_pose.y - reference_y,                 # rear-axle y relative to the origin
             ego_heading,                              # heading (keep global, like scenario approach)
             ego_pose.vx,                              # vx (global velocity)
             ego_pose.vy,                              # vy (global velocity)
@@ -257,7 +246,7 @@ def get_features_from_db(
             
             agent_data[agent_type].append(frame_agents)
     
-    # Create center object using relative coordinates (like scenario approach)
+    # Here "center" describes the feature-frame origin, not the vehicle center.
     ego_state_array = np.zeros(18)
     ego_state_array[0] = reference_ego_pose.timestamp / 1e6  # time in seconds
     ego_state_array[1] = reference_x  # x (global coordinates, rear axle position)
@@ -275,7 +264,7 @@ def get_features_from_db(
     ego_state_array[16] = 3.089  # wheel_base
     ego_state_array[17] = 1.777  # height
     
-    # Create center object (using rear axle coordinates for WorldEngine compatibility)
+    # Store the shared origin at the first frame's rear axle.
     center = ego_state_array.view(NpEgoState)
     
     # CRITICAL FIX: Use identity transformation to match the simplified coordinate system
@@ -426,4 +415,4 @@ def get_features_from_db(
         }
     )
     
-    return compute_features(builder, vector_data) 
+    return compute_features(builder, vector_data)

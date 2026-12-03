@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-数据转换工具
+Data conversion utilities.
 
-将scenario description格式转换为NC/DAC指标计算所需的数据结构
-专门处理自定义的scenario description格式
+Convert scenario descriptions to the data structures used by NC/DAC metrics.
+Supports the custom scenario description format.
 """
 
 import numpy as np
@@ -17,29 +17,29 @@ except ImportError:
     from standalone_metrics import EgoTrajectory, ObjectTrack, MapInfo, AgentTrajectory
 
 class ScenarioDataConverter:
-    """Scenario数据转换器 - 专门处理scenario description格式"""
+    """Converter for the custom scenario description format."""
     
     @staticmethod
     def from_scenario_description(scenario_description: Dict[str, Any]) -> tuple:
         """
-        从scenario description格式转换数据
+        Convert data from a scenario description.
         
         Args:
-            scenario_description: scenario description格式的数据，包含:
-                - object_track: 对象轨迹数据
-                - map_features: 地图特征数据
-                - metadata: 包含坐标变换信息
+            scenario_description: Scenario description containing:
+                - object_track: Object trajectory data.
+                - map_features: Map feature data.
+                - metadata: Coordinate transformation information.
                 
         Returns:
             tuple: (ego_trajectory, object_tracks, map_info)
         """
-        # 提取数据
+        # Extract the data.
         object_tracks_data = scenario_description['object_track']
         map_features_data = scenario_description.get('map_features', {})
         metadata = scenario_description.get('metadata', {})
 
-        # data_converter.py 中，轨迹坐标和地图坐标均已减去 original_center，
-        # 统一为 ego-local 坐标系，无需额外变换。
+        # data_converter.py subtracts original_center from both track and map coordinates.
+        # Both already share the local origin, so no additional transformation is needed.
         # (ego_position = global - original_center, map = normalize_to_ego_center = global - original_center)
         ego_trajectory = ScenarioDataConverter._convert_ego_trajectory(
             object_tracks_data['ego'], coord_offset=None)
@@ -53,7 +53,7 @@ class ScenarioDataConverter:
             # lane outlines could fill holes or reintroduce approximate road edges.
             map_info.drivable_areas = ScenarioDataConverter._convert_drivable_area(metadata)
 
-        # 坐标系诊断日志
+        # Log coordinate diagnostics.
         if len(ego_trajectory.positions) > 0:
             pos = ego_trajectory.positions
             valid = ego_trajectory.valid_mask
@@ -75,42 +75,42 @@ class ScenarioDataConverter:
     @staticmethod
     def _convert_ego_trajectory(ego_data: Dict[str, Any], coord_offset: np.ndarray = None) -> EgoTrajectory:
         """
-        转换ego轨迹数据
+        Convert the ego trajectory.
         
         Args:
-            ego_data: ego车辆数据，包含state和metadata
+            ego_data: Ego vehicle data containing state and metadata.
             
         Returns:
-            EgoTrajectory: NC/DAC所需的ego轨迹格式
+            EgoTrajectory: Ego trajectory in the format required by NC/DAC metrics.
         """
         state = ego_data['state']
         
-        # 提取位置信息 (取前2维作为2D位置)
+        # Extract positions, retaining the first two dimensions for 2D coordinates.
         positions = np.array(state['position'].copy())
         if positions.shape[1] == 3:
-            positions = positions[:, :2]  # 只取x, y坐标
+            positions = positions[:, :2]  # Keep only x and y coordinates.
         
-        # convert to center coordinates
-        headings = np.array(state['heading'].copy())
-        rear_axle_to_center_dist = get_pacifica_parameters().rear_axle_to_center 
-        center_offset_x = rear_axle_to_center_dist * np.cos(headings.squeeze())
-        center_offset_y = rear_axle_to_center_dist * np.sin(headings.squeeze())
-        positions[:, 0] += center_offset_x
-        positions[:, 1] += center_offset_y
+        # SimEngine tracks already contain vehicle centers. Only convert tracks
+        # explicitly marked as rear-axle coordinates (the older BWM convention).
+        if ego_data.get('metadata', {}).get('coordinate_system') == 'rear_axle':
+            headings = np.asarray(state['heading']).reshape(-1)
+            rear_axle_to_center_dist = get_pacifica_parameters().rear_axle_to_center
+            positions[:, 0] += rear_axle_to_center_dist * np.cos(headings)
+            positions[:, 1] += rear_axle_to_center_dist * np.sin(headings)
         
         original_pos_sample = positions[0] if len(positions) > 0 else None
         
-        # coord_offset是-original_center，所以要转换到地图坐标系需要加上offset
+        # Apply the optional offset to align positions with the map frame.
         if coord_offset is not None and coord_offset.size >= 2:
             positions[:, 0] += coord_offset[0]
             positions[:, 1] += coord_offset[1]
         
-        # 提取其他状态信息
+        # Extract the remaining state information.
         headings = np.array(state['heading'])
         velocities = np.array(state['velocity'])
         valid_mask = np.array(state['valid'], dtype=bool)
         
-        # 提取车辆尺寸 (使用第一个有效帧的尺寸)
+        # Extract vehicle dimensions from the first valid frame.
         valid_indices = np.where(valid_mask)[0]
         if len(valid_indices) > 0:
             first_valid_idx = valid_indices[0]
@@ -118,7 +118,7 @@ class ScenarioDataConverter:
             width = float(state['width'][first_valid_idx])
             dimensions = (length, width)
         else:
-            # 如果没有有效帧，使用默认尺寸
+            # Use default dimensions when no valid frame is available.
             dimensions = (4.5, 2.0)
         
         ego_trajectory = EgoTrajectory(
@@ -134,40 +134,40 @@ class ScenarioDataConverter:
     @staticmethod
     def _convert_object_tracks(object_tracks_data: Dict[str, Dict[str, Any]], coord_offset: np.ndarray = None) -> List[ObjectTrack]:
         """
-        转换对象轨迹数据
+        Convert object trajectories.
         
         Args:
-            object_tracks_data: 包含所有对象轨迹的字典
+            object_tracks_data: Dictionary containing all object trajectories.
             
         Returns:
-            List[ObjectTrack]: NC/DAC所需的对象轨迹格式列表
+            List[ObjectTrack]: Object trajectories in the format required by NC/DAC metrics.
         """
         object_tracks = []
         
         for track_id, track_data in object_tracks_data.items():
-            # 跳过ego车辆
+            # Skip the ego vehicle.
             if track_id == 'ego':
                 continue
                 
             state = track_data['state']
             metadata = track_data['metadata']
             
-            # 提取位置信息 (取前2维作为2D位置)
+            # Extract positions, retaining the first two dimensions for 2D coordinates.
             positions = np.array(state['position'])
             if positions.shape[1] == 3:
-                positions = positions[:, :2]  # 只取x, y坐标
+                positions = positions[:, :2]  # Keep only x and y coordinates.
             
-            # 应用坐标偏移，将全局坐标转换到地图坐标系 (与地图特征一致)
+            # Apply the optional offset to align positions with the map features.
             if coord_offset is not None and coord_offset.size >= 2:
                 positions[:, 0] += coord_offset[0]
                 positions[:, 1] += coord_offset[1]
             
-            # 提取其他状态信息
+            # Extract the remaining state information.
             headings = np.array(state['heading'])
             velocities = np.array(state['velocity'])
             valid_mask = np.array(state['valid'], dtype=bool)
             
-            # 提取车辆尺寸 (使用第一个有效帧的尺寸)
+            # Extract vehicle dimensions from the first valid frame.
             valid_indices = np.where(valid_mask)[0]
             if len(valid_indices) > 0:
                 first_valid_idx = valid_indices[0]
@@ -175,11 +175,11 @@ class ScenarioDataConverter:
                 width = float(state['width'][first_valid_idx])
                 dimensions = (length, width)
             else:
-                # 如果没有有效帧，使用默认尺寸
+                # Use default dimensions when no valid frame is available.
                 object_type = track_data['type'].upper()
                 dimensions = ScenarioDataConverter._get_default_dimensions(object_type)
             
-            # 创建ObjectTrack
+            # Create an ObjectTrack.
             object_track = ObjectTrack(
                 object_id=metadata['object_id'],
                 object_type=track_data['type'].lower(),
@@ -209,24 +209,24 @@ class ScenarioDataConverter:
     @staticmethod
     def _convert_map_features(map_features: Dict[str, Any], coord_offset: np.ndarray = None) -> MapInfo:
         """
-        转换地图特征数据 - 处理extract_map_features返回的扁平字典结构
+        Convert the flat map feature dictionary returned by extract_map_features.
         
         Args:
-            map_features: 地图特征数据，格式为 {feature_id: feature_data}
-            其中feature_data包含 'type' 和几何信息 ('polyline' 或 'polygon')
+            map_features: Map features in the form {feature_id: feature_data},
+            where feature_data contains 'type' and geometry ('polyline' or 'polygon').
             
         Returns:
-            MapInfo: NC/DAC所需的地图信息格式
+            MapInfo: Map data in the format required by NC/DAC metrics.
         """
         drivable_areas = []
         lane_boundaries = []
         centerlines = []
         
-        # 导入WorldEngineObjectType以便类型判断
+        # Import WorldEngineObjectType for type checks.
         try:
             from ..utils.nuplan_utils import WorldEngineObjectType
         except ImportError:
-            # 如果导入失败，定义基本的类型常量
+            # Define basic type constants if the import fails.
             class WorldEngineObjectType:
                 LANE_SURFACE_STREET = "LANE_SURFACE_STREET"
                 LANE_SURFACE_UNSTRUCTURE = "LANE_SURFACE_UNSTRUCTURE"
@@ -240,7 +240,7 @@ class ScenarioDataConverter:
                 CARPARK_AREA = "CARPARK_AREA"
                 GENERIC_DRIVABLE_AREA = "GENERIC_DRIVABLE_AREA"
         
-        # 遍历所有地图特征
+        # Iterate over all map features.
         feature_type_counts = {}
         
         for feature_id, feature_data in map_features.items():
@@ -250,17 +250,17 @@ class ScenarioDataConverter:
             feature_type = feature_data['type']
             feature_type_counts[feature_type] = feature_type_counts.get(feature_type, 0) + 1
             
-            # 处理车道 - 提取中心线和可驾驶区域
+            # Extract lane centerlines and drivable areas.
             if feature_type in [WorldEngineObjectType.LANE_SURFACE_STREET,
                                WorldEngineObjectType.LANE_SURFACE_UNSTRUCTURE]:
-                # 中心线
+                # Centerline.
                 if 'polyline' in feature_data and len(feature_data['polyline']) >= 2:
                     try:
                         centerlines.append(LineString(feature_data['polyline']))
                     except Exception:
                         continue
 
-                # 车道多边形作为可驾驶区域
+                # Use lane polygons as drivable areas.
                 if 'polygon' in feature_data and len(feature_data['polygon']) >= 3:
                     try:
                         pts = np.array(feature_data['polygon'])
@@ -270,7 +270,7 @@ class ScenarioDataConverter:
                     except Exception:
                         continue
 
-            # 处理各种边界线
+            # Process boundary lines.
             elif feature_type in [WorldEngineObjectType.LINE_BROKEN_SINGLE_WHITE,
                                  WorldEngineObjectType.LINE_SOLID_SINGLE_WHITE]:
                 if 'polyline' in feature_data and len(feature_data['polyline']) >= 2:
@@ -279,7 +279,7 @@ class ScenarioDataConverter:
                     except Exception:
                         continue
 
-            # 处理交叉口、路段等可驾驶区域
+            # Process drivable areas such as intersections and road segments.
             elif feature_type in [WorldEngineObjectType.INTERSECTION,
                                  WorldEngineObjectType.CARPARK_AREA,
                                  WorldEngineObjectType.GENERIC_DRIVABLE_AREA]:
@@ -292,13 +292,13 @@ class ScenarioDataConverter:
                     except Exception:
                         continue
 
-            # 处理人行道和人行横道 - 这些不是车辆可驾驶区域，跳过
+            # Skip sidewalks and crosswalks, which are not drivable areas for vehicles.
             elif feature_type in [WorldEngineObjectType.BOUNDARY_SIDEWALK,
                                  WorldEngineObjectType.CROSSWALK]:
-                # 人行道和人行横道不应该作为车辆可驾驶区域
+                # Exclude sidewalks and crosswalks from vehicle drivable areas.
                 continue
 
-            # 处理其他线性特征 - 作为边界线
+            # Treat other linear features as boundaries.
             elif 'polyline' in feature_data and len(feature_data['polyline']) >= 2:
                 try:
                     lane_boundaries.append(LineString(feature_data['polyline']))
@@ -316,10 +316,10 @@ class ScenarioDataConverter:
     @staticmethod
     def _get_default_dimensions(object_type: str) -> tuple:
         """
-        根据对象类型获取默认尺寸
+        Get default dimensions for an object type.
         
         Args:
-            object_type: 对象类型
+            object_type: Object type.
             
         Returns:
             tuple: (length, width)
@@ -339,10 +339,10 @@ class ScenarioDataConverter:
 
 def convert_scenario_data(scenario_description: Dict[str, Any]) -> tuple:
     """
-    从scenario description转换数据为NC/DAC指标计算所需格式
+    Convert a scenario description to the format required by NC/DAC metrics.
     
     Args:
-        scenario_description: scenario description格式的数据
+        scenario_description: Data in scenario description format.
         
     Returns:
         tuple: (ego_trajectory, object_tracks, map_info)
@@ -353,13 +353,13 @@ def convert_scenario_data(scenario_description: Dict[str, Any]) -> tuple:
 
 def convert_multi_scenario_data(scenario_dict: Dict[str, Dict[str, Any]]) -> Dict[str, tuple]:
     """
-    批量转换多个scenario数据
+    Convert multiple scenarios in a batch.
     
     Args:
-        scenario_dict: 包含多个scenario的字典，key为scenario_id，value为scenario_description
+        scenario_dict: Dictionary mapping scenario_id to scenario_description.
         
     Returns:
-        Dict[str, tuple]: 转换后的数据字典，key为scenario_id，value为(ego_trajectory, object_tracks, map_info)
+        Dict[str, tuple]: Dictionary mapping scenario_id to (ego_trajectory, object_tracks, map_info).
     """
     converted_data = {}
     converter = ScenarioDataConverter()
@@ -377,22 +377,22 @@ def convert_multi_scenario_data(scenario_dict: Dict[str, Dict[str, Any]]) -> Dic
 def convert_scenario_data_with_agent_token(scenario_description: Dict[str, Any],
                                          agent_token: Union[int, str] = None) -> tuple:
     """
-    从scenario description转换数据，并根据agent token指定目标agent
+    Convert a scenario description and select the target agent by token.
 
     Args:
-        scenario_description: scenario description格式的数据
-        agent_token: 目标agent的ID或token，None/'ego'表示ego车辆
+        scenario_description: Data in scenario description format.
+        agent_token: Target agent ID or token. None or 'ego' selects the ego vehicle.
 
     Returns:
         tuple: (target_agent, other_tracks, map_info)
-        - target_agent: AgentTrajectory，目标agent轨迹
-        - other_tracks: List[ObjectTrack]，其他对象轨迹 (不包含目标agent)
-        - map_info: MapInfo，地图信息
+        - target_agent: AgentTrajectory for the target agent.
+        - other_tracks: List[ObjectTrack] excluding the target agent.
+        - map_info: MapInfo containing map data.
     """
-    # 首先进行标准转换
+    # Start with the standard conversion.
     ego_trajectory, object_tracks, map_info = convert_scenario_data(scenario_description)
 
-    # 如果没有指定agent_token或指定为ego，返回ego作为目标agent
+    # Return the ego vehicle as the target when agent_token is missing or 'ego'.
     if agent_token is None or agent_token == 'ego':
         target_agent = AgentTrajectory(
             agent_id='ego',
@@ -405,19 +405,19 @@ def convert_scenario_data_with_agent_token(scenario_description: Dict[str, Any],
         )
         return target_agent, object_tracks, map_info
 
-    # 寻找指定的agent
+    # Find the requested agent.
     target_track = None
     other_tracks = []
 
     for track in object_tracks:
-        # 支持通过object_id或转换为字符串匹配
+        # Match object_id directly or by its string representation.
         if (track.object_id == agent_token or
             str(track.object_id) == str(agent_token)):
             target_track = track
         else:
             other_tracks.append(track)
 
-    # 如果找不到指定agent，返回ego作为默认，并打印警告
+    # Fall back to the ego vehicle and print a warning if the requested agent is missing.
     if target_track is None:
         print(f"Warning: Agent token '{agent_token}' not found in scenario, using ego as default")
         available_ids = [track.object_id for track in object_tracks]
@@ -432,13 +432,13 @@ def convert_scenario_data_with_agent_token(scenario_description: Dict[str, Any],
             dimensions=ego_trajectory.dimensions,
             valid_mask=ego_trajectory.valid_mask
         )
-        # 在这种回退情况下，other_tracks就是原始的object_tracks
+        # In this fallback, other_tracks is the original object_tracks list.
         return target_agent, object_tracks, map_info
 
-    # 如果找到了非ego agent作为目标，必须把ego自身也作为一个普通object加到other_tracks中
+    # When a non-ego agent is the target, include the ego vehicle in other_tracks.
     ego_as_track = ObjectTrack(
         object_id='ego',
-        object_type='vehicle',  # 假设ego是vehicle
+        object_type='vehicle',  # Treat the ego agent as a vehicle.
         positions=ego_trajectory.positions,
         headings=ego_trajectory.headings,
         velocities=ego_trajectory.velocities,
@@ -447,7 +447,7 @@ def convert_scenario_data_with_agent_token(scenario_description: Dict[str, Any],
     )
     other_tracks.append(ego_as_track)
 
-    # 将找到的track转换为AgentTrajectory
+    # Convert the matching track to an AgentTrajectory.
     target_agent = AgentTrajectory(
         agent_id=target_track.object_id,
         agent_type=target_track.object_type,
@@ -463,15 +463,15 @@ def convert_scenario_data_with_agent_token(scenario_description: Dict[str, Any],
 
 def get_available_agents(scenario_description: Dict[str, Any]) -> Dict[str, str]:
     """
-    获取scenario中所有可用的agent信息
+    Get information about all available agents in the scenario.
     
     Args:
-        scenario_description: scenario description格式的数据
+        scenario_description: Data in scenario description format.
         
     Returns:
-        Dict[str, str]: agent_id -> agent_type的映射，包含ego
+        Dict[str, str]: Mapping from agent_id to agent_type, including the ego vehicle.
     """
-    agents = {'ego': 'ego'}  # ego车辆
+    agents = {'ego': 'ego'}  # Ego vehicle.
     
     try:
         object_tracks_data = scenario_description['object_track']
@@ -489,4 +489,4 @@ def get_available_agents(scenario_description: Dict[str, Any]) -> Dict[str, str]
     except Exception as e:
         print(f"Warning: Failed to extract agent information: {e}")
     
-    return agents 
+    return agents

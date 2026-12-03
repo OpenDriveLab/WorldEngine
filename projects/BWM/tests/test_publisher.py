@@ -35,7 +35,7 @@ def _scenario(scenario_id):
         "dataset": "bwm.nuplan",
         "map": "sg-one-north",
         "log_length": 20,
-        "sample_rate": 2,
+        "sample_rate": 10,
         "base_timestamp": 123,
         "metadata": {},
         "cameras": {},

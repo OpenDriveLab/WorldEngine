@@ -347,7 +347,7 @@ def convert_scene_tensor_wrapper_to_scene_template(scene_tensor_wrapper):
 
 def to_tensor(scene_tensor_wrapper, device=None):
     """
-    将 SceneTensorWrapper 转换为 torch.Tensor 格式。
+    Convert a SceneTensorWrapper to a torch.Tensor.
     """
     scene_tensor = scene_tensor_wrapper.scene_tensor
     tensor = scene_tensor.tensor
@@ -374,7 +374,7 @@ def to_tensor(scene_tensor_wrapper, device=None):
 
 def to_numpy(scene_tensor_wrapper):
     """
-    将 SceneTensorWrapper 转换为 numpy 格式。
+    Convert a SceneTensorWrapper to a NumPy array.
     """
     scene_tensor = scene_tensor_wrapper.scene_tensor
     
@@ -505,7 +505,7 @@ def convert_scene_tensor_wrapper_to_scenario_description(
                 "map": str,                     # Map name
                 "token": str,                   # Scenario token
                 "log_length": int,              # Total number of frames (13)
-                "sample_rate": int,             # Sampling rate
+                "sample_rate": int,             # Stride at nuPlan's 20 Hz (10 for 2 Hz)
                 "base_timestamp": int,          # Base timestamp
                 "sdc_id": "ego",               # Self-driving car identifier
                 
@@ -583,7 +583,9 @@ def convert_scene_tensor_wrapper_to_scenario_description(
     scenario_description["map"] = map_name
     scenario_description["token"] = scenario_id
     scenario_description["log_length"] = len(lidar_pc_tokens)
-    scenario_description["sample_rate"] = 2
+    # SimEngine stores the stride relative to nuPlan's 20 Hz, not frequency.
+    # BWM uses the 2 Hz OpenScene sequence: 10 * 0.05 s = 0.5 s per frame.
+    scenario_description["sample_rate"] = 10
 
     db = NuPlanDB(data_root=data_root, load_path=log_name)
     log_file_path = os.path.join(data_root, f"{log_name}.db")
@@ -698,31 +700,29 @@ def convert_scene_tensor_wrapper_to_scenario_description(
     ego_position = ego_vehicle_tensor[:, 0:2]
     ego_heading = np.arctan2(ego_vehicle_tensor[:, 3], ego_vehicle_tensor[:, 2])
     
-    # CRITICAL FIX: Convert ego position from center to rear axle for WorldEngine compatibility
-    # WorldEngine expects ego position to be at rear axle center, not vehicle center
-    rear_axle_to_center_dist = get_pacifica_parameters().rear_axle_to_center  # ~1.67m
-    
-    # Convert from center position to rear axle position
-    rear_axle_offset_x = -rear_axle_to_center_dist * np.cos(ego_heading)
-    rear_axle_offset_y = -rear_axle_to_center_dist * np.sin(ego_heading)
-    
-    ego_rear_axle_position = ego_position.copy()
-    ego_rear_axle_position[:, 0] += rear_axle_offset_x
-    ego_rear_axle_position[:, 1] += rear_axle_offset_y
-    
-    # Apply coordinate transformation (subtract original center and add z=0)
-    ego_position = np.concatenate([ego_rear_axle_position - original_center, np.zeros((ego_rear_axle_position.shape[0], 1))], axis=1)
+    # BWM represents ego at the rear axle; SimEngine object_track positions
+    # are vehicle centers. SimEngine converts back to the rear axle for rendering.
+    rear_axle_to_center_dist = get_pacifica_parameters().rear_axle_to_center
+    ego_center_position = ego_position + rear_axle_to_center_dist * np.column_stack(
+        (np.cos(ego_heading), np.sin(ego_heading))
+    )
+
+    # Use the same local origin as other agents and map features, and add z=0.
+    ego_position = np.concatenate([
+        ego_center_position - original_center,
+        np.zeros((ego_center_position.shape[0], 1)),
+    ], axis=1)
     
     ego_velocity = ego_vehicle_tensor[:, 4:6]
     ego_valid = ego_vehicle_validity
     ego_total_frames = np.sum(ego_valid > 0.5)
     assert ego_total_frames == len(lidar_pc_tokens), "Ego vehicle must valid in all frames"
 
-    # Process ego track first (using rear axle position for WorldEngine compatibility)
+    # Store ego in the same vehicle-center convention as SimEngine's converter.
     ego_track = {}
     ego_track["type"] = "VEHICLE"
     ego_track["state"] = {
-        "position": ego_position,  # Now contains rear axle position
+        "position": ego_position,
         "heading": ego_heading,
         "velocity": ego_velocity,
         "valid": ego_valid,
@@ -735,7 +735,7 @@ def convert_scene_tensor_wrapper_to_scenario_description(
         "track_length": ego_total_frames,
         "object_id": "ego",
         'nuplan_type': 'ego',
-        'coordinate_system': 'rear_axle'  # Add metadata to indicate coordinate system
+        'coordinate_system': 'center'
     }
     object_tracks["ego"] = ego_track
 
