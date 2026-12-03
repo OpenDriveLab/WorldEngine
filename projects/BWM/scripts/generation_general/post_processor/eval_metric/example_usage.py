@@ -41,7 +41,7 @@ except ImportError:
 def calculate_metrics_from_scenario_description(scenario_dict: dict, 
                               scenario_id: Optional[str] = None,
                               custom_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    # 选择要计算的scenario
+    # Select the scenario to evaluate.
     if scenario_id is None:
         scenario_id = list(scenario_dict.keys())[0]
     elif scenario_id not in scenario_dict:
@@ -55,7 +55,7 @@ def calculate_metrics_from_scenario_description(scenario_dict: dict,
     except Exception as e:
         raise ValueError(f"Failed to convert scenario data: {e}")
     
-    # 计算指标
+    # Compute metrics.
     if custom_params:
         calculator = StandaloneMetricsCalculator(**custom_params)
         nc_score, nc_details = calculator.calculate_nc_metric(ego_trajectory, object_tracks)
@@ -98,21 +98,21 @@ def calculate_metrics_for_agent_from_pkl(pkl_file_path: str,
                                         scenario_id: Optional[str] = None,
                                         custom_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
-    从pickle文件加载scenario并为指定agent计算指标
+    Load a scenario from a pickle file and compute metrics for the requested agent.
     
     Args:
-        pkl_file_path: pickle文件路径
-        agent_token: 目标agent的ID或token，None/'ego'表示ego车辆
-        scenario_id: 指定计算特定scenario的ID，如果为None则计算第一个
-        custom_params: 自定义计算参数
+        pkl_file_path: Path to the pickle file.
+        agent_token: Target agent ID or token. None or 'ego' selects the ego vehicle.
+        scenario_id: ID of the scenario to evaluate. None selects the first scenario.
+        custom_params: Custom metric parameters.
         
     Returns:
-        Dict: 包含指标计算结果的字典
+        Dict: Dictionary containing metric results.
     """
-    # 加载scenario description数据
+    # Load scenario description data.
     scenario_dict = load_scenario_description(pkl_file_path)
 
-    # 选择要计算的scenario
+    # Select the scenario to evaluate.
     if scenario_id is None:
         scenario_id = list(scenario_dict.keys())[0]
         # print(f"No scenario_id specified, using first scenario: {scenario_id}")
@@ -122,11 +122,11 @@ def calculate_metrics_for_agent_from_pkl(pkl_file_path: str,
     
     scenario_description = scenario_dict[scenario_id]
     
-    # 获取所有可用的agents
+    # Get all available agents.
     available_agents = get_available_agents(scenario_description)
     print(f"Available agents in scenario: {available_agents}")
     
-    # 转换数据格式，根据agent_token指定目标agent
+    # Convert the data and select the target agent using agent_token.
     print(f"Converting scenario data for agent: {agent_token}")
     try:
         target_agent, other_tracks, map_info = convert_scenario_data_with_agent_token(
@@ -138,7 +138,7 @@ def calculate_metrics_for_agent_from_pkl(pkl_file_path: str,
     except Exception as e:
         raise ValueError(f"Failed to convert scenario data: {e}")
     
-    # 计算指标
+    # Compute metrics.
     print(f"Calculating metrics for agent {target_agent.agent_id}...")
     if custom_params:
         calculator = StandaloneMetricsCalculator(**custom_params)
@@ -174,21 +174,21 @@ def calculate_metrics_from_pkl(pkl_file_path: str,
                               scenario_id: Optional[str] = None,
                               custom_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
-    从pickle文件加载scenario并计算指标
+    Load a scenario from a pickle file and compute metrics.
     
     Args:
-        pkl_file_path: pickle文件路径
-        scenario_id: 指定计算特定scenario的ID，如果为None则计算第一个
-        custom_params: 自定义计算参数
+        pkl_file_path: Path to the pickle file.
+        scenario_id: ID of the scenario to evaluate. None selects the first scenario.
+        custom_params: Custom metric parameters.
         
     Returns:
-        Dict: 包含指标计算结果的字典
+        Dict: Dictionary containing metric results.
     """
-    # 加载scenario description数据
+    # Load scenario description data.
     scenario_dict = load_scenario_description(pkl_file_path)
 
 
-    # 选择要计算的scenario
+    # Select the scenario to evaluate.
     if scenario_id is None:
         scenario_id = list(scenario_dict.keys())[0]
         # print(f"No scenario_id specified, using first scenario: {scenario_id}")
@@ -198,7 +198,7 @@ def calculate_metrics_from_pkl(pkl_file_path: str,
     
     scenario_description = scenario_dict[scenario_id]
     
-    # 转换数据格式
+    # Convert the data format.
     print(f"Converting scenario data for: {scenario_id}")
     try:
         ego_trajectory, object_tracks, map_info = convert_scenario_data(scenario_description)
@@ -209,7 +209,7 @@ def calculate_metrics_from_pkl(pkl_file_path: str,
     except Exception as e:
         raise ValueError(f"Failed to convert scenario data: {e}")
     
-    # 计算指标
+    # Compute metrics.
     print("Calculating metrics...")
     if custom_params:
         calculator = StandaloneMetricsCalculator(**custom_params)
@@ -243,7 +243,7 @@ def calculate_metrics_for_agent_from_sd(scenario_dict: dict,
                                         scenario_id: Optional[str] = None,
                                         use_segmented: bool = True,
                                         custom_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    # 选择要计算的scenario
+    # Select the scenario to evaluate.
     if scenario_id is None:
         scenario_id = list(scenario_dict.keys())[0]
         # print(f"No scenario_id specified, using first scenario: {scenario_id}")
@@ -260,16 +260,16 @@ def calculate_metrics_for_agent_from_sd(scenario_dict: dict,
             scenario_description, agent_token)
         
     except Exception as e:
-        print(f"❌ 轨迹转换失败: {e}")
+        print(f"❌ Trajectory conversion failed: {e}")
         raise ValueError(f"Failed to convert scenario data: {e}")
 
-    # 添加对完全无效agent轨迹的检查
+    # Check for an agent trajectory with no valid timesteps.
     valid_points_count = np.sum(target_agent.valid_mask)
     total_points = len(target_agent.valid_mask)
     
     if valid_points_count == 0:
         print(f"❌ Warning: Agent {agent_token} has no valid trajectory points")
-        # 返回默认的失败结果
+        # Return the default failure result.
         results = {
             'NC': (0.0, {
                 'has_collision': False,
@@ -291,7 +291,7 @@ def calculate_metrics_for_agent_from_sd(scenario_dict: dict,
         }
     elif valid_points_count < 3:
         print(f"⚠️  Warning: Agent {agent_token} has only {valid_points_count} valid points (less than 3)")
-        # 对于轨迹点太少的情况，也返回低分
+        # Also return a low score when there are too few trajectory points.
         results = {
             'NC': (0.1, {
                 'has_collision': False,
@@ -312,7 +312,7 @@ def calculate_metrics_for_agent_from_sd(scenario_dict: dict,
             })
         }
     else:
-        # 正常计算metrics
+        # Compute metrics for the valid trajectory.
         results = calculate_metrics_for_agent(
             target_agent=target_agent,
             other_tracks=other_tracks,
@@ -340,25 +340,25 @@ def calculate_metrics_for_agent_from_sd(scenario_dict: dict,
 def batch_calculate_metrics(pkl_file_path: str, 
                            custom_params: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
     """
-    批量计算多个scenario的指标
+    Compute metrics for multiple scenarios in a batch.
     
     Args:
-        pkl_file_path: pickle文件路径
-        custom_params: 自定义计算参数
+        pkl_file_path: Path to the pickle file.
+        custom_params: Custom metric parameters.
         
     Returns:
-        Dict: 所有scenario的指标结果
+        Dict: Metric results for all scenarios.
     """
-    # 加载所有scenario
+    # Load all scenarios.
     scenario_dict = load_scenario_description(pkl_file_path)
     
     print(f"Batch processing {len(scenario_dict)} scenarios...")
     
-    # 批量转换数据
+    # Convert the data in a batch.
     converted_data = convert_multi_scenario_data(scenario_dict)
     print(f"Successfully converted {len(converted_data)} scenarios")
     
-    # 批量计算指标
+    # Compute metrics in a batch.
     all_results = {}
     
     for scenario_id, (ego_trajectory, object_tracks, map_info) in converted_data.items():
@@ -398,40 +398,40 @@ def batch_calculate_metrics(pkl_file_path: str,
 
 
 def print_metrics_results(results: Dict[str, Any]):
-    """打印指标结果 (向后兼容)"""
+    """Print metric results (backward-compatible interface)."""
     scenario_id = results['scenario_id']
     metrics = results['results']
     info = results['scenario_info']
     
-    print(f"\n=== 场景指标结果: {scenario_id} ===")
-    print(f"场景信息:")
-    print(f"  - Ego轨迹时间步数: {info.get('ego_timesteps', info.get('agent_timesteps', 'N/A'))}")
-    print(f"  - 其他对象数量: {info.get('num_objects', info.get('num_other_objects', 'N/A'))}")
-    print(f"  - 可驾驶区域数量: {info['num_drivable_areas']}")
-    print(f"  - 中心线数量: {info['num_centerlines']}")
+    print(f"\n=== Scenario metric results: {scenario_id} ===")
+    print(f"Scenario information:")
+    print(f"  - Ego trajectory timesteps: {info.get('ego_timesteps', info.get('agent_timesteps', 'N/A'))}")
+    print(f"  - Other objects: {info.get('num_objects', info.get('num_other_objects', 'N/A'))}")
+    print(f"  - Drivable areas: {info['num_drivable_areas']}")
+    print(f"  - Centerlines: {info['num_centerlines']}")
     
     nc_score, nc_details = metrics['NC']
     dac_score, dac_details = metrics['DAC']
     
-    print(f"\nNC指标结果:")
-    print(f"  - NC评分: {nc_score:.4f}")
-    print(f"  - 是否有碰撞: {nc_details['has_collision']}")
+    print(f"\nNC metric results:")
+    print(f"  - NC score: {nc_score:.4f}")
+    print(f"  - Has collision: {nc_details['has_collision']}")
     if nc_details['has_collision']:
-        print(f"  - 碰撞时间: {nc_details['collision_time']}")
-        print(f"  - 碰撞对象ID: {nc_details['collided_object_id']}")
-        print(f"  - 碰撞类型: {nc_details['collision_type']}")
-        print(f"  - 总碰撞次数: {len(nc_details['collision_info'])}")
-    
-    print(f"\nDAC指标结果:")
-    print(f"  - DAC评分: {dac_score:.4f}")
-    print(f"  - 是否合规: {dac_details['is_compliant']}")
-    print(f"  - 违规次数: {dac_details['total_violation_time']}")
+        print(f"  - Collision time: {nc_details['collision_time']}")
+        print(f"  - Collided object ID: {nc_details['collided_object_id']}")
+        print(f"  - Collision type: {nc_details['collision_type']}")
+        print(f"  - Total collisions: {len(nc_details['collision_info'])}")
+
+    print(f"\nDAC metric results:")
+    print(f"  - DAC score: {dac_score:.4f}")
+    print(f"  - Is compliant: {dac_details['is_compliant']}")
+    print(f"  - Violation count: {dac_details['total_violation_time']}")
     if not dac_details['is_compliant']:
-        print(f"  - 违规时间点: {dac_details.get('violation_times', 'N/A')}")
+        print(f"  - Violation timesteps: {dac_details.get('violation_times', 'N/A')}")
 
 
 def print_agent_metrics_results(results: Dict[str, Any]):
-    """打印指定agent的指标结果"""
+    """Print metric results for the requested agent."""
     scenario_id = results['scenario_id']
     agent_id = results['target_agent_id']
     agent_type = results['target_agent_type']
@@ -439,63 +439,63 @@ def print_agent_metrics_results(results: Dict[str, Any]):
     info = results['scenario_info']
     use_segmented = results.get('use_segmented', False)
     
-    print(f"\n=== Agent指标结果: {scenario_id} ===")
-    print(f"目标Agent信息:")
+    print(f"\n=== Agent metric results: {scenario_id} ===")
+    print(f"Target agent information:")
     print(f"  - Agent ID: {agent_id}")
-    print(f"  - Agent类型: {agent_type}")
-    print(f"  - 轨迹时间步数: {info['agent_timesteps']}")
-    print(f"  - 有效时间步数: {info['valid_timesteps']}")
-    print(f"  - 有效性比例: {info['valid_ratio']:.3f}")
-    print(f"  - 其他对象数量: {info['num_other_objects']}")
-    print(f"  - 可驾驶区域数量: {info['num_drivable_areas']}")
-    print(f"  - 中心线数量: {info['num_centerlines']}")
-    print(f"  - 场景中可用agents: {info['available_agents']}")
-    print(f"  - 计算方式: {'分段计算' if use_segmented else '全局计算'}")
+    print(f"  - Agent type: {agent_type}")
+    print(f"  - Trajectory timesteps: {info['agent_timesteps']}")
+    print(f"  - Valid timesteps: {info['valid_timesteps']}")
+    print(f"  - Validity ratio: {info['valid_ratio']:.3f}")
+    print(f"  - Other objects: {info['num_other_objects']}")
+    print(f"  - Drivable areas: {info['num_drivable_areas']}")
+    print(f"  - Centerlines: {info['num_centerlines']}")
+    print(f"  - Available agents: {info['available_agents']}")
+    print(f"  - Calculation method: {'segmented' if use_segmented else 'global'}")
     
     nc_score, nc_details = metrics['NC']
     dac_score, dac_details = metrics['DAC']
     
-    print(f"\nNC指标结果 (Agent {agent_id}):")
-    print(f"  - NC评分: {nc_score:.4f}")
-    print(f"  - 是否有碰撞: {nc_details['has_collision']}")
+    print(f"\nNC metric results (Agent {agent_id}):")
+    print(f"  - NC score: {nc_score:.4f}")
+    print(f"  - Has collision: {nc_details['has_collision']}")
     
-    # 显示分段信息（如果可用）
+    # Display segment information when available.
     if use_segmented and 'segments_info' in nc_details:
         segments_info = nc_details['segments_info']
         total_segments = nc_details.get('total_segments', len(segments_info))
-        print(f"  - 连续有效段数: {total_segments}")
+        print(f"  - Contiguous valid segments: {total_segments}")
         for segment in segments_info:
-            print(f"    段{segment['segment_idx']}: 时间步{segment['start_idx']}-{segment['end_idx']} "
-                  f"(长度{segment['length']}, NC={segment['nc_score']:.3f}, "
-                  f"碰撞{'是' if segment['has_collision'] else '否'})")
+            print(f"    Segment {segment['segment_idx']}: timesteps {segment['start_idx']}-{segment['end_idx']} "
+                  f"(length {segment['length']}, NC={segment['nc_score']:.3f}, "
+                  f"collision: {'yes' if segment['has_collision'] else 'no'})")
     
     if nc_details['has_collision']:
-        print(f"  - 碰撞时间: {nc_details['collision_time']}")
-        print(f"  - 碰撞对象ID: {nc_details['collided_object_id']}")
-        print(f"  - 碰撞类型: {nc_details['collision_type']}")
-        print(f"  - 总碰撞次数: {len(nc_details['collision_info'])}")
-        # 显示所有碰撞详情
+        print(f"  - Collision time: {nc_details['collision_time']}")
+        print(f"  - Collided object ID: {nc_details['collided_object_id']}")
+        print(f"  - Collision type: {nc_details['collision_type']}")
+        print(f"  - Total collisions: {len(nc_details['collision_info'])}")
+        # Display details of all collisions.
         for i, collision in enumerate(nc_details['collision_info']):
-            segment_info = f" (段{collision['segment_idx']})" if 'segment_idx' in collision else ""
-            print(f"    碰撞{i+1}: 时间{collision['time']}{segment_info}, "
-                  f"与对象{collision['object_id']}({collision['object_type']})")
+            segment_info = f" (segment {collision['segment_idx']})" if 'segment_idx' in collision else ""
+            print(f"    Collision {i+1}: time {collision['time']}{segment_info}, "
+                  f"with object {collision['object_id']} ({collision['object_type']})")
     
-    print(f"\nDAC指标结果 (Agent {agent_id}):")
-    print(f"  - DAC评分: {dac_score:.4f}")
-    print(f"  - 是否合规: {dac_details['is_compliant']}")
-    print(f"  - 违规次数: {dac_details['total_violation_time']}")
+    print(f"\nDAC metric results (Agent {agent_id}):")
+    print(f"  - DAC score: {dac_score:.4f}")
+    print(f"  - Is compliant: {dac_details['is_compliant']}")
+    print(f"  - Violation count: {dac_details['total_violation_time']}")
     
-    # 显示分段信息（如果可用）
+    # Display segment information when available.
     if use_segmented and 'segments_info' in dac_details:
         segments_info = dac_details['segments_info']
         total_segments = dac_details.get('total_segments', len(segments_info))
-        print(f"  - 连续有效段数: {total_segments}")
+        print(f"  - Contiguous valid segments: {total_segments}")
         for segment in segments_info:
-            print(f"    段{segment['segment_idx']}: 时间步{segment['start_idx']}-{segment['end_idx']} "
-                  f"(长度{segment['length']}, DAC={segment['dac_score']:.3f}, "
-                  f"合规{'是' if segment['is_compliant'] else '否'})")
+            print(f"    Segment {segment['segment_idx']}: timesteps {segment['start_idx']}-{segment['end_idx']} "
+                  f"(length {segment['length']}, DAC={segment['dac_score']:.3f}, "
+                  f"compliant: {'yes' if segment['is_compliant'] else 'no'})")
     
     if not dac_details['is_compliant']:
-        print(f"  - 违规时间点: {dac_details.get('violation_times', 'N/A')}")
+        print(f"  - Violation timesteps: {dac_details.get('violation_times', 'N/A')}")
         if len(dac_details.get('violation_times', [])) > 0:
-            print(f"  - 前几个违规时间: {dac_details['violation_times'][:5]}")  # 只显示前5个
+            print(f"  - First violation timesteps: {dac_details['violation_times'][:5]}")  # Show only the first five.

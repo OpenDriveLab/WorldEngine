@@ -67,7 +67,7 @@ def squeeze(features: Dict):
 
 
 def filter_nearby_vehicles(scene_tensor_features, dynamic_vehicle_indices):
-    """筛选距离满足条件的动态车辆"""
+    """Filter moving vehicles by distance and heading constraints."""
     ego_pos_norm = scene_tensor_features.tensor[0, 4, :2]
     ego_heading_norm = scene_tensor_features.tensor[0, 4, 2:4]
     
@@ -83,20 +83,20 @@ def filter_nearby_vehicles(scene_tensor_features, dynamic_vehicle_indices):
             scene_tensor_features.validity[vehicle_idx, 4] <= 0.5):
             continue
         
-        # 获取车辆位置
+        # Get the vehicle position.
         vehicle_pos_norm = scene_tensor_features.tensor[vehicle_idx, 4, :2]
         vehicle_pos = vehicle_pos_norm * 2.0 * 52.0 + 0.0
         
-        # 计算相对位置
+        # Compute the relative position.
         relative_pos = vehicle_pos - ego_pos
         ego_forward = torch.stack([torch.cos(ego_heading), torch.sin(ego_heading)])
         ego_right = torch.stack([torch.sin(ego_heading), -torch.cos(ego_heading)])
         
-        # 计算纵向和横向距离
+        # Compute longitudinal and lateral distances.
         longitudinal_distance = torch.dot(relative_pos, ego_forward).item()
         lateral_distance = abs(torch.dot(relative_pos, ego_right).item())
         
-        # 检查距离和方向条件
+        # Check distance and heading constraints.
         if (lateral_distance <= lateral_threshold and abs(longitudinal_distance) <= longitudinal_threshold):
             nearby_vehicles.append(vehicle_idx)
     
@@ -158,17 +158,17 @@ def get_goal_point(example_traj, rg, validity):
     true_indices = torch.nonzero(inside_sector)
     if true_indices.size(0) == 0:
         valid = 0
-        # 找到攻击车最后一个有效的时间步
+        # Find the last valid timestep of the attacking vehicle.
         attack_valid_mask = validity[1, :] 
         valid_timesteps = torch.nonzero(attack_valid_mask > 0.5).squeeze(-1)
         
         if len(valid_timesteps) == 0:
             last_valid_idx = 4
         else:
-            # 使用最后一个有效时间步
+            # Use the last valid timestep.
             last_valid_idx = valid_timesteps[-1].item()
         
-        # 使用最后有效时刻的轨迹数据构建fallback目标
+        # Build the fallback goal from the trajectory at the last valid timestep.
         fallback_goal = torch.tensor([
             attack_traj[last_valid_idx, 0],  
             attack_traj[last_valid_idx, 1],  
@@ -220,7 +220,7 @@ def get_goal_point(example_traj, rg, validity):
 
 def create_goal_conditional_copy_mask(scene_tensor_wrapper):
     """
-    加入距离和动态车的filter，剩下的车的gt点加入1m的扰动作为goal点进行生成
+    Filter vehicles by motion and distance, then perturb their ground-truth goals with 1 m Gaussian noise for generation.
     """
     scene_tensor_features = scene_tensor_wrapper.scene_tensor
     task_mask = torch.zeros_like(scene_tensor_features.tensor)
@@ -228,7 +228,7 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
     device = scene_tensor_features.tensor.device
     decoded_tensor = decode_scene_tensor(scene_tensor_features.tensor)
 
-    # 1. 找到所有动态车辆
+    # 1. Find all moving vehicles.
     dynamic_vehicle_indices = []
     for i in range(1, len(scene_tensor_wrapper.agent_type)): 
         if i >= len(scene_tensor_features.tensor):
@@ -238,12 +238,12 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
         if agent_type != 'VEHICLE':
             continue
             
-        # 在decode后的数据上判断是否运动
+        # Check for motion using decoded positions.
         if is_vehicle_moving(scene_tensor_features.tensor, i, scene_tensor_features.validity):
             dynamic_vehicle_indices.append(i)
 
     if not dynamic_vehicle_indices:
-        print("警告：场景中没有动态车辆，所有agent保持log-replay")
+        print("Warning: No dynamic vehicles in the scene; all agents remain in log replay")
         task_mask[:, :5, :] = 1
         scenario_valid = False
         infos = {
@@ -275,28 +275,28 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
     ego_perturbation_normalized = ego_perturbation_real / (2.0 * 52.0)
     scene_tensor_features.tensor[0, -1, :2] += ego_perturbation_normalized
 
-    # Step 4: 为控制的车辆设定终点
+    # Step 4: Set goals for the controlled vehicles.
     for vehicle_idx in controlled_vehicles:
         if vehicle_idx >= task_mask.shape[0]:
             continue
-        vehicle_perturbation_real = torch.randn(2, device=device) * 1.0  # 1.0m扰动范围
+        vehicle_perturbation_real = torch.randn(2, device=device) * 1.0  # Gaussian perturbation with a 1.0 m standard deviation.
         vehicle_perturbation_normalized = vehicle_perturbation_real / (2.0 * 52.0) 
         scene_tensor_features.tensor[vehicle_idx, -1, :2] += vehicle_perturbation_normalized
 
-    # Step 5: 设置task mask
-    # Ego车：前5个timestep为历史 + 最后一帧为目标条件，中间部分需要生成
-    task_mask[0, :5, :] = 1  # 前5个timestep为历史
-    task_mask[0, 5:-1, :] = 0  # 中间部分需要生成（明确设置为0）
-    task_mask[0, -1] = 1  # 最后一帧为目标条件
+    # Step 5: Set the task mask.
+    # Ego vehicle: condition on the first five history frames and final goal frame, and generate the frames in between.
+    task_mask[0, :5, :] = 1  # Use the first five timesteps as history.
+    task_mask[0, 5:-1, :] = 0  # Explicitly mark intermediate frames for generation.
+    task_mask[0, -1] = 1  # Condition on the final goal frame.
     
-    # 控制的车辆：前5个timestep为历史 + 最后一帧为目标条件，中间部分需要生成
+    # Controlled vehicles: condition on the first five history frames and final goal frame, and generate the frames in between.
     for vehicle_idx in controlled_vehicles:
         if vehicle_idx < task_mask.shape[0]:
-            task_mask[vehicle_idx, :5, :] = 1  # 前5个timestep为历史
-            task_mask[vehicle_idx, 5:-1, :] = 0  # 中间部分需要生成（明确设置为0）
-            task_mask[vehicle_idx, -1] = 1  # 最后一帧为目标条件
+            task_mask[vehicle_idx, :5, :] = 1  # Use the first five timesteps as history.
+            task_mask[vehicle_idx, 5:-1, :] = 0  # Explicitly mark intermediate frames for generation.
+            task_mask[vehicle_idx, -1] = 1  # Condition on the final goal frame.
     
-    # 其他车辆：完全log-replay（既不是自车也不是控制的车辆）
+    # Replay all remaining vehicles from the log.
     for i in range(1, task_mask.shape[0]):
         if i not in controlled_vehicles:
             task_mask[i, :, :] = 1
@@ -304,7 +304,7 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
     attack_agent_tokens = [scene_tensor_wrapper.idx2token[idx] for idx in controlled_vehicles 
                           if idx < len(scene_tensor_wrapper.idx2token)]
     if len(attack_agent_tokens) == 0:
-        assert False, "场景中没有可控制的车辆"
+        assert False, "No controllable vehicles in the scene"
     if len(attack_agent_tokens) == 1:
         attack_agent_token = attack_agent_tokens[0]
     else:
@@ -318,14 +318,14 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
 
 def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
     """
-    加入距离和动态车的filter，剩下的车根据距离选出Top-K个离自车最近的车作为攻击车候选，然后随机选择一辆进行攻击
+    Filter vehicles by motion and distance, then randomly select an attacker from the top-K candidates closest to the ego vehicle.
     """
     scene_tensor_features = scene_tensor_wrapper.scene_tensor
     task_mask = torch.zeros_like(scene_tensor_features.tensor)
     scenario_valid = True
     decoded_tensor = decode_scene_tensor(scene_tensor_features.tensor)
     
-    # 1. 找到所有动态车辆
+    # 1. Find all moving vehicles.
     dynamic_vehicle_indices = []
     for i in range(1, len(scene_tensor_wrapper.agent_type)): 
         if i >= len(scene_tensor_features.tensor):
@@ -335,12 +335,12 @@ def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
         if agent_type != 'VEHICLE':
             continue
             
-        # 在decode后的数据上判断是否运动
+        # Check for motion using decoded positions.
         if is_vehicle_moving(scene_tensor_features.tensor, i, scene_tensor_features.validity):
             dynamic_vehicle_indices.append(i)
 
     if not dynamic_vehicle_indices:
-        print("警告：场景中没有动态车辆，所有agent保持log-replay")
+        print("Warning: No dynamic vehicles in the scene; all agents remain in log replay")
         task_mask[:, :5, :] = 1
         scenario_valid = False
         infos = {
@@ -355,7 +355,7 @@ def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
         controlled_vehicles = []
 
     if len(controlled_vehicles) == 0:
-        print("警告：场景中没有自车外可控制的车辆，生成失败")
+        print("Warning: No controllable non-ego vehicles in the scene; generation failed")
         task_mask[:, :5, :] = 1
         scenario_valid = False
         infos = {
@@ -374,7 +374,7 @@ def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
             dynamic_distances.append((distance, idx))
 
     if not dynamic_distances:
-        print("警告：没有在第1个timestep有效的动态车辆，使用第一个动态车辆")
+        print("Warning: No dynamic vehicles are valid at the first timestep; using the first dynamic vehicle")
         closest_index = dynamic_vehicle_indices[0]
     else:
         dynamic_distances.sort(key=lambda x: x[0])
@@ -429,13 +429,13 @@ def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
 
 def generate_new_scene_tensor_wrapper_from_wrapper_v2(scene_tensor_wrapper, model, task):
     """
-    输入已生成的 scene_tensor_wrapper，依据 task（"bp", "scene_gen", "intent_attack"）
-    构造对应的 task_mask，并生成新的 scene_tensor_wrapper。
+    Take an existing scene_tensor_wrapper and use the task ("bp", "scene_gen", "intent_attack")
+    to build the task_mask and generate a new scene_tensor_wrapper.
     
     Returns:
         tuple: (new_scene_tensor_wrapper, attack_agent_token) 
-               对于goal_conditional_inpainting任务，返回新的wrapper和攻击车token
-               对于其他任务，attack_agent_token为None
+               For goal_conditional_inpainting, return the new wrapper and the attacking vehicle's token.
+               For other tasks, attack_agent_token is None.
     """
     features = {"scene_tensor": scene_tensor_wrapper.scene_tensor}
     attack_agent_token = None
@@ -457,12 +457,12 @@ def generate_new_scene_tensor_wrapper_from_wrapper_v2(scene_tensor_wrapper, mode
         predictions = model.forward_inference(unsqueeze(features))
         model.train()
     
-    # 按照原始逻辑处理
+    # Follow the existing task logic.
     predictions['scene_tensor'] = features['scene_tensor']
     predictions['scene_tensor'].tensor = predictions['sampled_tensor']
     predictions = squeeze(predictions)
     
-    # 更新 scene_tensor.tensor，同时保持其他字段不变
+    # Update scene_tensor.tensor while preserving the other fields.
     new_scene_tensor_wrapper = scene_tensor_wrapper
     new_scene_tensor_wrapper.scene_tensor = predictions['scene_tensor']
 

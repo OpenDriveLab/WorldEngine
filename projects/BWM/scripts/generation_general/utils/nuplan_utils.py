@@ -291,9 +291,9 @@ def extract_traffic_light(
             lights[lane_id]["state"]['traffic_light_state'][k] = set_light_status(status)
             if lights[lane_id]['traffic_light_position'] is None:
                 assert isinstance(lane_id, str), "Lane ID should be str"
-                # 确保只存储简单的数据类型，避免序列化复杂对象引用
+                # Store only simple data types to avoid serializing complex object references.
                 position = set_light_position(map_api, lane_id, initial_ego_center)
-                # 转换为简单的列表格式，确保不包含任何对象引用
+                # Convert to a plain list without object references.
                 lights[lane_id]['traffic_light_position'] = [float(pos) for pos in position]
                 lights[lane_id]['metadata']['type'] = "TRAFFIC_LIGHT"
     return lights
@@ -643,18 +643,18 @@ class CanBus:
 
 def is_vehicle_moving(scene_tensor, agent_idx, validity, movement_threshold=3.0):
     """
-    判断车辆是否为动态的，通过累计所有有效时间步的L2位移
+    Determine whether a vehicle is moving from its cumulative L2 displacement over valid timesteps.
     
     Args:
-        scene_tensor: 场景张量数据 (torch.Tensor 或 numpy.ndarray)
-        agent_idx: agent的索引
-        validity: agent的有效性掩码
-        movement_threshold: 累计位移阈值（米），默认3.0米
+        scene_tensor: Scene data as a torch.Tensor or numpy.ndarray.
+        agent_idx: Index of the agent.
+        validity: Validity mask for the agent.
+        movement_threshold: Cumulative displacement threshold in meters. Defaults to 3.0.
         
     Returns:
-        bool: 如果车辆累计位移超过阈值则返回True，否则返回False
+        bool: True if cumulative displacement exceeds the threshold; otherwise False.
     """
-    # 不要使用归一化坐标进行计算，否则全都超不过threshold
+    # Use coordinates in meters; normalized displacements may never exceed the threshold.
     if isinstance(scene_tensor, torch.Tensor):
         scene_tensor_copy = scene_tensor.clone()
         scene_tensor_copy = decode_scene_tensor(scene_tensor_copy)
@@ -663,17 +663,17 @@ def is_vehicle_moving(scene_tensor, agent_idx, validity, movement_threshold=3.0)
         scene_tensor_copy = torch.from_numpy(scene_tensor_copy)
         scene_tensor_copy = decode_scene_tensor(scene_tensor_copy)
 
-    # 检查这个agent在所有时间步是否有效
+    # Identify the valid timesteps for this agent.
     if isinstance(validity, np.ndarray):
         validity = torch.from_numpy(validity)
     valid_timesteps = validity[agent_idx] > 0.5
-    if valid_timesteps.sum() < 2:  # 至少需要2个有效时间步才能计算位移
+    if valid_timesteps.sum() < 2:  # At least two valid timesteps are needed to compute displacement.
         return False
     
-    # 获取有效时间步的位置
+    # Get positions at valid timesteps.
     valid_positions = scene_tensor_copy[agent_idx, valid_timesteps, :2]  # [x, y]
     
-    # 计算累计位移：所有相邻有效timestep之间的L2距离之和
+    # Sum the L2 distances between consecutive valid positions.
     cumulative_displacement = 0.0
     for i in range(len(valid_positions) - 1):
         displacement = torch.norm(valid_positions[i+1] - valid_positions[i]).item()

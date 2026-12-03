@@ -8,7 +8,7 @@ import copy
 
 @dataclass
 class ObjectTrack:
-    """单个对象的轨迹信息"""
+    """Trajectory data for a single object."""
     object_id: int
     object_type: str  # 'vehicle', 'pedestrian', 'cyclist', etc.
     positions: npt.NDArray[np.float64]  # shape: (num_timesteps, 2) [x, y]
@@ -19,7 +19,7 @@ class ObjectTrack:
 
 @dataclass
 class EgoTrajectory:
-    """Ego车辆的轨迹信息"""
+    """Trajectory data for the ego vehicle."""
     positions: npt.NDArray[np.float64]  # shape: (num_timesteps, 2) [x, y]
     headings: npt.NDArray[np.float64]   # shape: (num_timesteps,) [rad]
     velocities: npt.NDArray[np.float64] # shape: (num_timesteps, 2) [vx, vy]
@@ -28,8 +28,8 @@ class EgoTrajectory:
 
 @dataclass
 class AgentTrajectory:
-    """通用Agent轨迹信息，可以是任意agent"""
-    agent_id: Union[int, str]           # agent ID或token
+    """Generic trajectory data for any agent."""
+    agent_id: Union[int, str]           # Agent ID or token.
     agent_type: str                     # 'ego', 'vehicle', 'pedestrian', 'cyclist', etc.
     positions: npt.NDArray[np.float64]  # shape: (num_timesteps, 2) [x, y]
     headings: npt.NDArray[np.float64]   # shape: (num_timesteps,) [rad]
@@ -39,44 +39,44 @@ class AgentTrajectory:
 
 @dataclass
 class MapInfo:
-    """地图信息"""
-    drivable_areas: List[Polygon]       # 可驾驶区域多边形列表
-    lane_boundaries: List[LineString]   # 车道边界线列表
-    centerlines: List[LineString]       # 中心线列表
+    """Map information."""
+    drivable_areas: List[Polygon]       # List of drivable area polygons.
+    lane_boundaries: List[LineString]   # List of lane boundary lines.
+    centerlines: List[LineString]       # List of centerlines.
 
 class CollisionType:
-    """碰撞类型枚举"""
+    """Collision type enumeration."""
     NO_COLLISION = "no_collision"
     ACTIVE_FRONT_COLLISION = "active_front_collision"
     ACTIVE_LATERAL_COLLISION = "active_lateral_collision"
     STOPPED_TRACK_COLLISION = "stopped_track_collision"
 
 class StandaloneMetricsCalculator:
-    """独立的指标计算器"""
+    """Standalone metric calculator."""
     
     def __init__(self, 
                  stopped_speed_threshold: float = 0.005,  # m/s
                  agent_types: List[str] = None):
         """
-        初始化指标计算器
+        Initialize the metric calculator.
         
         Args:
-            stopped_speed_threshold: 判断车辆是否停止的速度阈值
-            agent_types: 被认为是代理的对象类型列表
+            stopped_speed_threshold: Speed threshold for classifying a vehicle as stopped.
+            agent_types: Object types treated as agents.
         """
         self.stopped_speed_threshold = stopped_speed_threshold
         self.agent_types = agent_types or ['vehicle', 'cyclist', 'motorcyclist']
     
     def find_continuous_valid_segments(self, valid_mask: np.ndarray, min_length: int = 3) -> List[Tuple[int, int]]:
         """
-        找到连续的valid段，每段至少有min_length个点
+        Find contiguous valid segments with at least min_length points each.
         
         Args:
             valid_mask: (N,) boolean array indicating validity
-            min_length: 最小连续段长度
+            min_length: Minimum number of points in a contiguous segment.
             
         Returns:
-            List[Tuple[int, int]]: 连续段的起止索引 [(start, end), ...]
+            List[Tuple[int, int]]: Start and end indices of contiguous segments, [(start, end), ...].
         """
         segments = []
         start = None
@@ -89,7 +89,7 @@ class StandaloneMetricsCalculator:
                     segments.append((start, i))
                 start = None
         
-        # 处理最后一段
+        # Handle the final segment.
         if start is not None and len(valid_mask) - start >= min_length:
             segments.append((start, len(valid_mask)))
         
@@ -100,16 +100,16 @@ class StandaloneMetricsCalculator:
                                               other_tracks: List[ObjectTrack],
                                               **kwargs) -> Tuple[float, Dict]:
         """
-        为指定agent计算NC指标（基于连续valid段）
+        Compute NC for the target agent over contiguous valid segments.
         
         Args:
-            target_agent: 目标agent轨迹
-            other_tracks: 其他对象轨迹列表
+            target_agent: Trajectory of the target agent.
+            other_tracks: Trajectories of other objects.
             
         Returns:
-            Tuple[float, Dict]: (NC评分, 详细信息)
+            Tuple[float, Dict]: (NC score, details).
         """
-        # 找到target agent的连续valid段
+        # Find contiguous valid segments of the target agent.
         valid_segments = self.find_continuous_valid_segments(target_agent.valid_mask)
         
         if not valid_segments:
@@ -124,7 +124,7 @@ class StandaloneMetricsCalculator:
                 'segments_info': []
             }
         
-        # 为每个段单独计算NC
+        # Compute NC separately for each segment.
         segment_results = []
         overall_collision_info = []
         overall_has_collision = False
@@ -136,13 +136,13 @@ class StandaloneMetricsCalculator:
         for segment_idx, (start_idx, end_idx) in enumerate(valid_segments):
             segment_length = end_idx - start_idx
             
-            # 提取段数据
+            # Extract segment data.
             segment_positions = target_agent.positions[start_idx:end_idx]
             segment_headings = target_agent.headings[start_idx:end_idx]
             segment_velocities = target_agent.velocities[start_idx:end_idx]
             segment_valid = target_agent.valid_mask[start_idx:end_idx]
             
-            # 创建段的AgentTrajectory
+            # Create an AgentTrajectory for the segment.
             segment_agent = AgentTrajectory(
                 agent_id=target_agent.agent_id,
                 agent_type=target_agent.agent_type,
@@ -153,7 +153,7 @@ class StandaloneMetricsCalculator:
                 valid_mask=segment_valid
             )
             
-            # 为该段创建对应的other_tracks
+            # Create the corresponding other_tracks for this segment.
             segment_other_tracks = []
             for obj_track in other_tracks:
                 if end_idx <= len(obj_track.positions):
@@ -173,12 +173,12 @@ class StandaloneMetricsCalculator:
                     )
                     segment_other_tracks.append(segment_obj_track)
             
-            # 对该段计算NC
+            # Compute NC for this segment.
             segment_nc_score, segment_collision_details = self.calculate_nc_metric_for_agent_basic(
                 segment_agent, segment_other_tracks
             )
             
-            # 调整碰撞时间索引到全局时间
+            # Convert collision timestep indices to full-trajectory indices.
             if segment_collision_details['collision_info']:
                 for collision in segment_collision_details['collision_info']:
                     collision['time'] += start_idx
@@ -193,10 +193,10 @@ class StandaloneMetricsCalculator:
                         first_collision_type = segment_collision_details['collision_type']
                         first_collided_object_id = segment_collision_details['collided_object_id']
             
-            # 更新总体NC评分（使用最低分）
+            # Update the overall NC score using the lowest segment score.
             overall_nc_score = min(overall_nc_score, segment_nc_score)
             
-            # 记录段信息
+            # Record segment details.
             segment_info = {
                 'segment_idx': segment_idx,
                 'start_idx': start_idx,
@@ -225,16 +225,16 @@ class StandaloneMetricsCalculator:
                                                map_info: MapInfo,
                                                **kwargs) -> Tuple[float, Dict]:
         """
-        为指定agent计算DAC指标（基于连续valid段）
+        Compute DAC for the target agent over contiguous valid segments.
         
         Args:
-            target_agent: 目标agent轨迹
-            map_info: 地图信息
+            target_agent: Trajectory of the target agent.
+            map_info: Map information.
             
         Returns:
-            Tuple[float, Dict]: (DAC评分, 详细信息)
+            Tuple[float, Dict]: (DAC score, details).
         """
-        # 找到target agent的连续valid段
+        # Find contiguous valid segments of the target agent.
         valid_segments = self.find_continuous_valid_segments(target_agent.valid_mask)
         
         if not valid_segments:
@@ -249,7 +249,7 @@ class StandaloneMetricsCalculator:
             }
         
         if not map_info.drivable_areas:
-            # 如果没有可驾驶区域信息，假设全部合规
+            # Assume full compliance when drivable area information is unavailable.
             return 1.0, {
                 'is_compliant': True,
                 'violation_times': [],
@@ -259,7 +259,7 @@ class StandaloneMetricsCalculator:
                 'segments_info': []
             }
         
-        # 为每个段单独计算DAC
+        # Compute DAC separately for each segment.
         segment_results = []
         overall_violation_times = []
         overall_violation_positions = []
@@ -269,13 +269,13 @@ class StandaloneMetricsCalculator:
         for segment_idx, (start_idx, end_idx) in enumerate(valid_segments):
             segment_length = end_idx - start_idx
             
-            # 提取段数据
+            # Extract segment data.
             segment_positions = target_agent.positions[start_idx:end_idx]
             segment_headings = target_agent.headings[start_idx:end_idx]
             segment_velocities = target_agent.velocities[start_idx:end_idx]
             segment_valid = target_agent.valid_mask[start_idx:end_idx]
             
-            # 创建段的AgentTrajectory
+            # Create an AgentTrajectory for the segment.
             segment_agent = AgentTrajectory(
                 agent_id=target_agent.agent_id,
                 agent_type=target_agent.agent_type,
@@ -286,12 +286,12 @@ class StandaloneMetricsCalculator:
                 valid_mask=segment_valid
             )
             
-            # 对该段计算DAC
+            # Compute DAC for this segment.
             segment_dac_score, segment_compliance_details = self.calculate_dac_metric_for_agent_basic(
                 segment_agent, map_info
             )
             
-            # 调整违规时间索引到全局时间
+            # Convert violation timestep indices to full-trajectory indices.
             if segment_compliance_details['violation_times']:
                 adjusted_violation_times = [t + start_idx for t in segment_compliance_details['violation_times']]
                 overall_violation_times.extend(adjusted_violation_times)
@@ -300,10 +300,10 @@ class StandaloneMetricsCalculator:
                 if not segment_compliance_details['is_compliant']:
                     overall_is_compliant = False
             
-            # 更新总体DAC评分（使用最低分）
+            # Update the overall DAC score using the lowest segment score.
             overall_dac_score = min(overall_dac_score, segment_dac_score)
             
-            # 记录段信息
+            # Record segment details.
             segment_info = {
                 'segment_idx': segment_idx,
                 'start_idx': start_idx,
@@ -331,8 +331,8 @@ class StandaloneMetricsCalculator:
                                           other_tracks: List[ObjectTrack],
                                           **kwargs) -> Tuple[float, Dict]:
         """
-        为指定agent计算NC指标（基础版本，不进行分段）
-        这是原来的calculate_nc_metric_for_agent方法
+        Compute NC for the target agent without segmentation.
+        Original implementation of calculate_nc_metric_for_agent.
         """
         num_timesteps = len(target_agent.positions)
         nc_score = 1.0
@@ -345,14 +345,14 @@ class StandaloneMetricsCalculator:
             'target_agent_id': target_agent.agent_id
         }
         
-        # 为每个时间步生成目标agent的多边形
+        # Create the target agent's polygon at each timestep.
         agent_polygons = self._create_vehicle_polygons(
             target_agent.positions,
             target_agent.headings,
             target_agent.dimensions
         )
         
-        # 检查每个时间步的碰撞
+        # Check for collisions at each timestep.
         collision_count = 0
         for t in range(num_timesteps):
             if not target_agent.valid_mask[t]:
@@ -361,22 +361,22 @@ class StandaloneMetricsCalculator:
             agent_polygon = agent_polygons[t]
             agent_speed = np.linalg.norm(target_agent.velocities[t])
             
-            # 与每个对象检查碰撞
+            # Check for collisions with each object.
             for obj_track in other_tracks:
                 if t >= len(obj_track.positions) or not obj_track.valid_mask[t]:
                     continue
                 
-                # 创建对象多边形
+                # Create the object's polygon.
                 obj_polygon = self._create_vehicle_polygon(
                     obj_track.positions[t],
                     obj_track.headings[t],
                     obj_track.dimensions
                 )
                 
-                # 检查是否相交
+                # Check for intersection.
                 if agent_polygon.intersects(obj_polygon):
                     collision_count += 1
-                    # 判断碰撞类型
+                    # Classify the collision type.
                     collision_type = self._classify_collision_type(
                         target_agent.positions[t],
                         target_agent.headings[t],
@@ -387,10 +387,10 @@ class StandaloneMetricsCalculator:
                         obj_track.object_type
                     )
                     
-                    # 判断是否是有责碰撞
+                    # Determine whether the collision is at fault.
                     is_at_fault = self._is_at_fault_collision(collision_type, obj_track.object_type)
                     
-                    # 记录碰撞信息
+                    # Record collision details.
                     collision_info = {
                         'time': t,
                         'object_id': obj_track.object_id,
@@ -402,7 +402,7 @@ class StandaloneMetricsCalculator:
                     }
                     collision_details['collision_info'].append(collision_info)
                     
-                    # 只记录有责碰撞
+                    # Record only at-fault collisions.
                     if is_at_fault:
                         collision_details['has_collision'] = True
                         if collision_details['collision_time'] is None:
@@ -410,7 +410,7 @@ class StandaloneMetricsCalculator:
                             collision_details['collision_type'] = collision_type
                             collision_details['collided_object_id'] = obj_track.object_id
                         
-                        # 更新NC评分 - 只有有责碰撞才会影响评分
+                        # Update the NC score; only at-fault collisions affect it.
                         if obj_track.object_type in self.agent_types:
                             nc_score = 0.0
                         else:
@@ -423,8 +423,8 @@ class StandaloneMetricsCalculator:
                                            map_info: MapInfo,
                                            **kwargs) -> Tuple[float, Dict]:
         """
-        为指定agent计算DAC指标（基础版本，不进行分段）
-        这是原来的calculate_dac_metric_for_agent方法
+        Compute DAC for the target agent without segmentation.
+        Original implementation of calculate_dac_metric_for_agent.
         """
         num_timesteps = len(target_agent.positions)
         dac_score = 1.0
@@ -436,36 +436,36 @@ class StandaloneMetricsCalculator:
             'target_agent_id': target_agent.agent_id
         }
         
-        # 创建所有可驾驶区域的联合多边形
+        # Create the union of all drivable area polygons.
         if not map_info.drivable_areas:
-            # 如果没有可驾驶区域信息，假设全部合规
+            # Assume full compliance when drivable area information is unavailable.
             return dac_score, compliance_details
         
-        # 合并所有可驾驶区域
+        # Merge all drivable areas.
         from shapely.ops import unary_union
         drivable_union = unary_union(map_info.drivable_areas)
         
-        # 检查每个时间步
+        # Check each timestep.
         violation_count = 0
         
         for t in range(num_timesteps):
             if not target_agent.valid_mask[t]:
                 continue
             
-            # 创建目标agent在当前时间步的多边形
+            # Create the target agent's polygon at the current timestep.
             agent_polygon = self._create_vehicle_polygon(
                 target_agent.positions[t],
                 target_agent.headings[t],
                 target_agent.dimensions
             )
             
-            # 检查是否在可驾驶区域内
+            # Check whether the polygon is within the drivable area.
             is_contained = drivable_union.contains(agent_polygon)
             is_intersecting = drivable_union.intersects(agent_polygon)
             
             if not is_contained:
                 if not is_intersecting:
-                    # 完全在可驾驶区域外
+                    # Completely outside the drivable area.
                     violation_count += 1
                     compliance_details['is_compliant'] = False
                     compliance_details['violation_times'].append(t)
@@ -474,9 +474,9 @@ class StandaloneMetricsCalculator:
                     )
                     dac_score = 0.0
                 else:
-                    # 部分违规，可以根据重叠程度调整评分
+                    # For partial overlap, evaluate compliance using the overlap ratio.
                     overlap_ratio = agent_polygon.intersection(drivable_union).area / agent_polygon.area
-                    if overlap_ratio < 0.8:  # 如果重叠度小于80%，认为是违规
+                    if overlap_ratio < 0.8:  # Treat overlap below 80% as a violation.
                         violation_count += 1
                         compliance_details['is_compliant'] = False
                         compliance_details['violation_times'].append(t)
@@ -485,7 +485,7 @@ class StandaloneMetricsCalculator:
                         )
                         dac_score = max(0.0, min(dac_score, overlap_ratio))
         
-        # 计算违规时间
+        # Count timesteps with violations.
         compliance_details['total_violation_time'] = len(compliance_details['violation_times'])
         
         return dac_score, compliance_details
@@ -496,15 +496,15 @@ class StandaloneMetricsCalculator:
                                     use_segmented: bool = True,
                                     **kwargs) -> Tuple[float, Dict]:
         """
-        为指定agent计算No Collision (NC) 指标
+        Compute the No Collision (NC) metric for the target agent.
         
         Args:
-            target_agent: 目标agent轨迹
-            other_tracks: 其他对象轨迹列表
-            use_segmented: 是否使用分段计算方式
+            target_agent: Trajectory of the target agent.
+            other_tracks: Trajectories of other objects.
+            use_segmented: Whether to compute metrics by segment.
             
         Returns:
-            Tuple[float, Dict]: (NC评分, 详细信息)
+            Tuple[float, Dict]: (NC score, details).
         """
         if use_segmented:
             return self.calculate_nc_metric_for_agent_segmented(target_agent, other_tracks, **kwargs)
@@ -517,15 +517,15 @@ class StandaloneMetricsCalculator:
                                      use_segmented: bool = True,
                                      **kwargs) -> Tuple[float, Dict]:
         """
-        为指定agent计算Drivable Area Compliance (DAC) 指标
+        Compute the Drivable Area Compliance (DAC) metric for the target agent.
         
         Args:
-            target_agent: 目标agent轨迹
-            map_info: 地图信息
-            use_segmented: 是否使用分段计算方式
+            target_agent: Trajectory of the target agent.
+            map_info: Map information.
+            use_segmented: Whether to compute metrics by segment.
             
         Returns:
-            Tuple[float, Dict]: (DAC评分, 详细信息)
+            Tuple[float, Dict]: (DAC score, details).
         """
         if use_segmented:
             return self.calculate_dac_metric_for_agent_segmented(target_agent, map_info, **kwargs)
@@ -537,16 +537,16 @@ class StandaloneMetricsCalculator:
                            object_tracks: List[ObjectTrack],
                            **kwargs) -> Tuple[float, Dict]:
         """
-        计算No Collision (NC) 指标 (向后兼容)
+        Compute the No Collision (NC) metric (backward-compatible interface).
         
         Args:
-            ego_trajectory: ego车辆轨迹
-            object_tracks: 其他对象轨迹列表
+            ego_trajectory: Ego vehicle trajectory.
+            object_tracks: Trajectories of other objects.
             
         Returns:
-            Tuple[float, Dict]: (NC评分, 详细信息)
+            Tuple[float, Dict]: (NC score, details).
         """
-        # 转换为AgentTrajectory格式
+        # Convert to AgentTrajectory format.
         target_agent = AgentTrajectory(
             agent_id='ego',
             agent_type='ego',
@@ -564,16 +564,16 @@ class StandaloneMetricsCalculator:
                             map_info: MapInfo,
                             **kwargs) -> Tuple[float, Dict]:
         """
-        计算Drivable Area Compliance (DAC) 指标 (向后兼容)
+        Compute the Drivable Area Compliance (DAC) metric (backward-compatible interface).
         
         Args:
-            ego_trajectory: ego车辆轨迹
-            map_info: 地图信息
+            ego_trajectory: Ego vehicle trajectory.
+            map_info: Map information.
             
         Returns:
-            Tuple[float, Dict]: (DAC评分, 详细信息)
+            Tuple[float, Dict]: (DAC score, details).
         """
-        # 转换为AgentTrajectory格式
+        # Convert to AgentTrajectory format.
         target_agent = AgentTrajectory(
             agent_id='ego',
             agent_type='ego',
@@ -590,7 +590,7 @@ class StandaloneMetricsCalculator:
                                positions: npt.NDArray[np.float64],
                                headings: npt.NDArray[np.float64],
                                dimensions: Tuple[float, float]) -> List[Polygon]:
-        """为所有时间步创建车辆多边形"""
+        """Create vehicle polygons for all timesteps."""
         polygons = []
         for i in range(len(positions)):
             polygon = self._create_vehicle_polygon(positions[i], headings[i], dimensions)
@@ -601,25 +601,25 @@ class StandaloneMetricsCalculator:
                               position: npt.NDArray[np.float64],
                               heading: float,
                               dimensions: Tuple[float, float]) -> Polygon:
-        """创建单个车辆的多边形表示"""
+        """Create a polygon representation of a single vehicle."""
         length, width = dimensions
         
-        # 车辆角点（相对于车辆中心）
+        # Vehicle corners relative to the vehicle center.
         corners = np.array([
-            [length/2, width/2],    # 右前
-            [-length/2, width/2],   # 右后
-            [-length/2, -width/2],  # 左后
-            [length/2, -width/2]    # 左前
+            [length/2, width/2],    # Front corner (+x, +y).
+            [-length/2, width/2],   # Rear corner (-x, +y).
+            [-length/2, -width/2],  # Rear corner (-x, -y).
+            [length/2, -width/2]    # Front corner (+x, -y).
         ])
         
-        # 旋转矩阵
+        # Rotation matrix.
         cos_h, sin_h = np.cos(heading), np.sin(heading)
         rotation_matrix = np.array([
             [cos_h, -sin_h],
             [sin_h, cos_h]
         ])
         
-        # 旋转并平移
+        # Rotate and translate.
         rotated_corners = corners @ rotation_matrix.T
         world_corners = rotated_corners + position
         
@@ -633,49 +633,49 @@ class StandaloneMetricsCalculator:
                                 obj_heading: float,
                                 obj_vel: npt.NDArray[np.float64],
                                 obj_type: str) -> str:
-        """分类碰撞类型"""
+        """Classify the collision type."""
         
-        # 计算相对位置
+        # Compute the relative position.
         relative_pos = obj_pos - ego_pos
         
-        # 转换到ego车辆坐标系
+        # Transform into the ego vehicle's coordinate frame.
         cos_h, sin_h = np.cos(ego_heading), np.sin(ego_heading)
         local_x = relative_pos[0] * cos_h + relative_pos[1] * sin_h
         local_y = -relative_pos[0] * sin_h + relative_pos[1] * cos_h
         
-        # 计算速度
+        # Compute speeds.
         ego_speed = np.linalg.norm(ego_vel)
         obj_speed = np.linalg.norm(obj_vel)
         
-        # 判断对象是否停止
+        # Check whether the object is stopped.
         if obj_speed < self.stopped_speed_threshold:
             return CollisionType.STOPPED_TRACK_COLLISION
         
-        # 判断是否前方碰撞
-        if local_x > 0:  # 对象在ego前方
+        # Check whether the collision is frontal.
+        if local_x > 0:  # The object is in front of the ego vehicle.
             return CollisionType.ACTIVE_FRONT_COLLISION
-        else:  # 侧面碰撞
+        else:  # Side collision.
             return CollisionType.ACTIVE_LATERAL_COLLISION
     
     def _is_at_fault_collision(self, collision_type: str, obj_type: str) -> bool:
-        """判断是否为at-fault碰撞"""
+        """Determine whether the collision is at fault."""
         if collision_type in [CollisionType.ACTIVE_FRONT_COLLISION, 
                             CollisionType.STOPPED_TRACK_COLLISION]:
             return True
         return False
 
-# 便利函数
+# Convenience functions.
 def calculate_metrics_from_scenario(ego_trajectory: EgoTrajectory,
                                   object_tracks: List[ObjectTrack],
                                   map_info: MapInfo,
                                   **kwargs) -> Dict[str, Tuple[float, Dict]]:
     """
-    从scenario数据计算NC和DAC指标 (向后兼容)
+    Compute NC and DAC from scenario data (backward-compatible interface).
     
     Args:
-        ego_trajectory: ego车辆轨迹
-        object_tracks: 其他对象轨迹列表
-        map_info: 地图信息
+        ego_trajectory: Ego vehicle trajectory.
+        object_tracks: Trajectories of other objects.
+        map_info: Map information.
         
     Returns:
         Dict: {'NC': (score, details), 'DAC': (score, details)}
@@ -697,16 +697,16 @@ def calculate_metrics_for_agent(target_agent: AgentTrajectory,
                               use_segmented: bool = True,
                               **kwargs) -> Dict[str, Tuple[float, Dict]]:
     """
-    计算指定agent的NC和DAC指标
+    Compute NC and DAC for the target agent.
     
     Args:
-        target_agent: 目标agent轨迹
-        other_tracks: 其他对象轨迹列表
-        map_info: 地图信息
-        use_segmented: 是否使用分段计算方式（推荐）
+        target_agent: Trajectory of the target agent.
+        other_tracks: Trajectories of other objects.
+        map_info: Map information.
+        use_segmented: Whether to compute metrics by segment (recommended).
         
     Returns:
-        Dict[str, Tuple[float, Dict]]: 包含NC和DAC指标的字典
+        Dict[str, Tuple[float, Dict]]: Dictionary containing NC and DAC metric results.
     """
     calculator = StandaloneMetricsCalculator()
     
@@ -725,17 +725,17 @@ def find_agent_by_token(all_tracks: List[ObjectTrack],
                        ego_trajectory: EgoTrajectory, 
                        agent_token: Union[int, str]) -> Tuple[Optional[AgentTrajectory], List[ObjectTrack]]:
     """
-    根据agent token找到指定agent并返回其轨迹和剩余tracks
+    Find the agent by token and return its trajectory and the remaining tracks.
     
     Args:
-        all_tracks: 所有对象轨迹列表
-        ego_trajectory: ego车辆轨迹
-        agent_token: agent ID或token，'ego'表示ego车辆
+        all_tracks: Trajectories of all objects.
+        ego_trajectory: Ego vehicle trajectory.
+        agent_token: Agent ID or token. 'ego' selects the ego vehicle.
         
     Returns:
-        Tuple[Optional[AgentTrajectory], List[ObjectTrack]]: (目标agent轨迹, 其他tracks)
+        Tuple[Optional[AgentTrajectory], List[ObjectTrack]]: (Target agent trajectory, other tracks).
     """
-    # 如果是'ego'或者没找到对应的track，返回ego作为目标agent
+    # Return the ego vehicle as the target for 'ego' or when no matching track is found.
     if agent_token == 'ego':
         target_agent = AgentTrajectory(
             agent_id='ego',
@@ -748,12 +748,12 @@ def find_agent_by_token(all_tracks: List[ObjectTrack],
         )
         return target_agent, all_tracks
     
-    # 寻找指定的agent
+    # Find the requested agent.
     target_track = None
     other_tracks = []
     
     for track in all_tracks:
-        # 支持通过object_id或转换为字符串匹配
+        # Match object_id directly or by its string representation.
         if (track.object_id == agent_token or 
             str(track.object_id) == str(agent_token)):
             target_track = track
@@ -761,7 +761,7 @@ def find_agent_by_token(all_tracks: List[ObjectTrack],
             other_tracks.append(track)
     
     if target_track is None:
-        # 如果找不到指定agent，返回ego作为默认
+        # Fall back to the ego vehicle if the requested agent is missing.
         print(f"Warning: Agent token '{agent_token}' not found, using ego as default")
         target_agent = AgentTrajectory(
             agent_id='ego',
@@ -774,7 +774,7 @@ def find_agent_by_token(all_tracks: List[ObjectTrack],
         )
         return target_agent, all_tracks
     
-    # 将找到的track转换为AgentTrajectory
+    # Convert the matching track to an AgentTrajectory.
     target_agent = AgentTrajectory(
         agent_id=target_track.object_id,
         agent_type=target_track.object_type,

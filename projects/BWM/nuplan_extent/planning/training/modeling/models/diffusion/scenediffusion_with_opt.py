@@ -240,7 +240,7 @@ class simpleDiffusion(nn.Module):
             x = self.clip(x)
             return x
 
-        elif mode == 'velocity':  # 使用预测的速度来更新位置
+        elif mode == 'velocity':  # Update positions using the predicted velocities.
             x_pred = decode_scene_tensor(x) # [b, na, nt, dim]
             
             def compute_trajectory(velocity_matrix, start_point, t=0.5):
@@ -255,7 +255,7 @@ class simpleDiffusion(nn.Module):
                                             x_pred[...,4:,:2])
             x_pred = encode_scene_tensor(x_pred)
 
-        elif mode == 'sma':  # 使用滑动平均来平滑位置
+        elif mode == 'sma':  # Smooth positions using a moving average.
             if window is None or NT<window:
                 raise ValueError(f"window is illegal,got {window}")
             x_pred=[]
@@ -316,7 +316,7 @@ class simpleDiffusion(nn.Module):
             x_pred = encode_scene_tensor(torch.tensor(x_pred).permute(0,2,1,3))
             return x_pred.to(dtype=x.dtype, device=x.device)
 
-        elif mode == 'map':  # 使用距地图最近的点来约束位置
+        elif mode == 'map':  # Constrain positions using the nearest map points.
             if raw_map is None or 0 in raw_map.shape:
                 x_pred = x
                 print('No valid map provided, skip map constraint')
@@ -349,7 +349,7 @@ class simpleDiffusion(nn.Module):
     def ddpm_sampler_step(self, input_features, z_t, pred, valid_mask, keep_mask, logsnr_t, logsnr_s, grad_list=None,
                           constrain={'mode':['clip']}, optimization=True, forward_simulation=True):
         """
-        计算跳步降噪后的均值和方差
+        Compute the mean and variance for a denoising update that skips steps.
         Function to perform a single step of the DDPM sampler.
 
         Args:
@@ -382,11 +382,11 @@ class simpleDiffusion(nn.Module):
 
         if grad_list is not None:
             [grad, x_t, target] = grad_list
-            mu = alpha_s * (z_t * (1 - c) / alpha_t + c * x_pred) - grad*300  # 为什么guidence可以直接作用在均值上：这里实际没有使用
+            mu = alpha_s * (z_t * (1 - c) / alpha_t + c * x_pred) - grad*300  # Apply optional guidance directly to the mean.
         else:
             mu = alpha_s * (z_t * (1 - c) / alpha_t + c * x_pred)
         
-        variance = (sigma_s**2) * c  # 这么计算的参考文献是 simple diffusion
+        variance = (sigma_s**2) * c  # Variance formula from Simple Diffusion.
 
         return mu, variance, x_pred
 
@@ -508,7 +508,7 @@ class simpleDiffusion(nn.Module):
                 coords_list = []
                 for idx in route:
                     point_valid = road_graph_validity[b, idx].any(dim=-1)  # (n_pts,)
-                    # 再按 mask 过滤坐标
+                    # Then filter the coordinates using the mask.
                     pts = road_graph[b, idx, :, :2][point_valid]  # (n_valid_pts,2)
                     if pts.numel() > 0:
                         coords_list.append(pts)
@@ -949,12 +949,12 @@ class simpleDiffusion(nn.Module):
 
     def _generate_scheduling_matrix(self, scene_tensor, zero_init=True):
         '''
-        生成(steps, B, A, T)的调度矩阵，表示每个时间步，每个agent，在每个时刻的噪声等级
+        Build a (steps, B, A, T) schedule of noise levels for each denoising step, agent, and timestep.
         '''
         B, NA, NT = scene_tensor.shape[:3]
         if self.scheduling_matrix == "pyramid":
             return self._generate_pyramid_scheduling_matrix(zero_init, NT, self.uncertainty_scale)[:,np.newaxis,np.newaxis,:].repeat(B, 1).repeat(NA, 2)
-        elif self.scheduling_matrix == "full_sequence":  # 在同一个降噪步中，所有代理所有时刻的噪声等级都相同：前5个时刻的噪声等级为0，其余时刻的噪声等级和降噪步成线性关系，步数越大噪声越小
+        elif self.scheduling_matrix == "full_sequence":  # Share a linearly decreasing noise schedule across agents and timesteps; zero_init keeps the first five timesteps noise-free.
             scheduling_matrix = np.linspace(1, 0, self.steps)[:,np.newaxis,np.newaxis,np.newaxis].repeat(B, 1).repeat(NA, 2).repeat(NT, 3)  # (steps, B, A, T)
             if zero_init:
                 scheduling_matrix[:,:,:,:5] = 0  # [m B NA NT]
@@ -1006,14 +1006,14 @@ class simpleDiffusion(nn.Module):
 
     def _filling_scene_tensor(self, scene_tensor, z_t, keep_mask, scaling_matrix):
         '''
-        构建最初的噪声矩阵(B, A, T, D)（只有需要预测的时刻是纯噪声）和噪声等级矩阵(steps, B, A, T)（保留的时刻的噪声等级为0，其余时刻的噪声等级为scaling_matrix）
+        Initialize noise (B, A, T, D) and noise levels (steps, B, A, T), preserving known timesteps with zero noise and using scaling_matrix elsewhere.
         '''
         if not self.fill_scene_tensor:
             return scaling_matrix, z_t
         # keep_mask: [B NA NT D], scaling_matrix: [m B NA NT]
-        z_t = torch.where(keep_mask.bool(), scene_tensor, z_t)  # 除了保留时刻，其余时刻都变为纯噪声
+        z_t = torch.where(keep_mask.bool(), scene_tensor, z_t)  # Preserve known timesteps and use pure noise elsewhere.
         keep_mask = keep_mask[:,:,:,0].bool().unsqueeze(0).repeat(scaling_matrix.shape[0], 1, 1, 1)  # (steps, B, A, T)
-        scaling_matrix = np.where(~keep_mask.cpu().numpy(), scaling_matrix, np.full(scaling_matrix.shape, 0).astype(np.float32))  # 保留的时刻的噪声等级为0，其余时刻的噪声等级为scaling_matrix
+        scaling_matrix = np.where(~keep_mask.cpu().numpy(), scaling_matrix, np.full(scaling_matrix.shape, 0).astype(np.float32))  # Set known timesteps to zero noise and retain scaling_matrix elsewhere.
         return scaling_matrix, z_t
 
     def guidance_fn(self, x_start, scene_tensor, keep_mask, valid_mask, target):

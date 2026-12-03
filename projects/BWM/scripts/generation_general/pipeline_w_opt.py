@@ -87,7 +87,7 @@ def metric_check(scenario_description, agent_token, output_dir=None, task=None, 
 
         if not agent_passed:
             print(f"❌ Agent {token} failed metric check, stopping validation")
-            print(f"   NC分数: {nc_score}, DAC分数: {dac_score}")
+            print(f"   NC score: {nc_score}, DAC score: {dac_score}")
             return None
 
     return scenario_description
