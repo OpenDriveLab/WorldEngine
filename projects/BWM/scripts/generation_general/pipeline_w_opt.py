@@ -29,6 +29,7 @@ from utils.config_loader import (
     GENERATION_TASKS,
     RUNTIME_PATH_KEYS,
     load_entrypoint_config,
+    resolve_motion_limits,
     validate_generation_settings,
     validate_runtime_paths,
 )
@@ -158,7 +159,7 @@ def setup_model_and_feature_builder(cfg):
     return model, feature_builder
 
 
-def process_scene_tensor(scene_tensor_wrapper, model, task="intent_attack"):
+def process_scene_tensor(scene_tensor_wrapper, model, task="intent_attack", motion_limits=None):
     """Common processing pipeline for scene tensor wrapper."""
     # Get the device where the model is located
     device = next(model.parameters()).device
@@ -166,7 +167,7 @@ def process_scene_tensor(scene_tensor_wrapper, model, task="intent_attack"):
     # Convert to tensor with correct device, process, and convert back to numpy
     scene_tensor_wrapper = to_tensor(scene_tensor_wrapper, device=device)
     new_scene_tensor_wrapper, generator_infos_dict = generate_new_scene_tensor_wrapper_from_wrapper_v2(
-        scene_tensor_wrapper, model, task
+        scene_tensor_wrapper, model, task, motion_limits=motion_limits
     )
     new_scene_tensor_wrapper = to_numpy(new_scene_tensor_wrapper)
     
@@ -261,7 +262,8 @@ def process_database_based_approach(
             scene_tensor_wrapper, model, cfg.generation.tasks, map_api, data_root,
             openscene_data_root=cfg.openscene_data_root,
             digitaltwin_data_root=digitaltwin_data_root,
-            output_dir=os.path.join(cfg.output_dir, filename_prefix)
+            output_dir=os.path.join(cfg.output_dir, filename_prefix),
+            motion_limits=resolve_motion_limits(cfg.get("motion_validation", {})),
         )
             
         # Save results and update status
@@ -283,8 +285,10 @@ def generate_valid_scenarios(
     openscene_data_root,
     digitaltwin_data_root,
     output_dir=None,
+    motion_limits=None,
 ):
     """Generate valid scenarios through multiple iterations with validation."""
+    motion_limits = resolve_motion_limits(motion_limits)
     original_scene_tensor_wrapper = copy.deepcopy(scene_tensor_wrapper)
 
     visualize_scene_tensor_global(
@@ -311,7 +315,7 @@ def generate_valid_scenarios(
                 # Process scene tensor
                 scene_tensor_wrapper_copy = copy.deepcopy(original_scene_tensor_wrapper)
                 new_scene_tensor_wrapper, generator_infos_dict = process_scene_tensor(
-                    scene_tensor_wrapper_copy, model, task
+                    scene_tensor_wrapper_copy, model, task, motion_limits=motion_limits
                 )
                 
                 attack_agent_token = generator_infos_dict.get("attack_agent_token", None)
@@ -433,6 +437,8 @@ def print_config_summary(loaded):
         budget = cfg.generation.tasks[task]
         print(f"generation.tasks.{task}: max_attempts={budget.max_attempts}, max_success={budget.max_success}")
     print(f"save_scenario_description: {str(cfg.save_scenario_description).lower()}")
+    for key, value in resolve_motion_limits(cfg.get("motion_validation", {})).items():
+        print(f"motion_validation.{key}: {value}")
     print(
         "num_history_frames: "
         f"{_display_value(cfg.get('num_history_frames'))}"

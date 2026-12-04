@@ -121,7 +121,7 @@ The default config runs two tasks for each selected base scene, in this order:
 
 Each task stops when it reaches either limit. An attempt includes candidates
 that cannot be generated, fail quality checks, or encounter a recoverable
-error; accepted scenarios have passed the existing NC/DAC checks. Defaults
+error; accepted scenarios have passed motion validation and NC/DAC checks. Defaults
 therefore allow up to 50 attempts and 10 accepted scenarios per base scene,
 but do not guarantee 10 successes. The budgets reset for each base scene.
 
@@ -336,7 +336,9 @@ Feature extraction
   → Agent temporal validity
   → Dynamic vehicle selection
   → Spatial proximity (skip inference if no candidates remain)
-  → Diffusion inference
+  → Direction-compatible lane goal selection (attack task)
+  → Diffusion inference and successful dynamics optimization
+  → Motion continuity and velocity consistency
   → Trajectory valid point check
   → No collision (NC) and drivable-area compliance (DAC)
   → Final acceptance gate
@@ -380,6 +382,71 @@ inference.
 Implementation: `filter_nearby_vehicles()` in
 [scene_generator_v2.py](../projects/BWM/scripts/generation_general/processors/scene_generator_v2.py).
 
+For attack generation, candidates must additionally have all five historical
+frames present and finite. The attacker is sampled from the four closest
+**filtered candidates**, ranked at the fifth (current) frame. Other vehicles
+stay in log replay. Attack generation may extend an incomplete future track;
+it does not manufacture missing history.
+
+### Attack Goals and Optimizer Failures
+
+Attack goals use valid, non-degenerate `LANE` / `LANE_CONNECTOR` centerline
+segments. Stop-line and crosswalk outlines are not driving goals. A goal must:
+
+- Lie within 15 degrees of the current heading, using wrapped angle differences.
+- Be at a distance between `speed * (horizon - 1)` and
+  `speed * (horizon + 1)`, with the lower duration clamped to zero. Speed is
+  the current velocity magnitude; horizon is the number of future steps
+  times 0.5 seconds (8 seconds by default).
+- Have a lane heading within 60 degrees of both the current heading and
+  the displacement toward the goal. Terminal velocity follows that heading.
+
+The optional ego-endpoint target must pass the same geometric checks and
+be within 5 m of an eligible lane point with a compatible heading. If no
+goal passes, the attempt is rejected before inference; the last observed
+state is not reused as a fallback goal. These are conservative geometric
+screens, not a guarantee of route connectivity or dynamic feasibility.
+
+The sampler retains hard terminal conditions. Every invoked dynamics or
+collision optimization must report success and return finite states.
+Failure rejects the entire attempt and logs the optimization stage and
+solver status; an unoptimized trajectory is no longer accepted as a fallback.
+Fully replayed tracks skip optimization. Collision optimization is invoked
+only when its collision detector identifies a conflict. These stricter
+rules may reduce yield within the same attempt budget.
+
+### Motion Validation Before Export
+
+Both generation tasks screen ego and modified vehicles in native BWM
+coordinates before export. Controlled tracks must have complete, finite
+states and positive dimensions. Checks cover all transitions involving a
+generated state, including history-to-future and penultimate-to-fixed-goal
+boundaries. Fully replayed tracks and wholly historical transitions are
+excluded from the motion limits.
+
+The provisional defaults are:
+
+| Setting under `motion_validation` | Default | Measurement |
+|-----------------------------------|---------|-------------|
+| `max_speed_mps` | 45.0 | Stored speed and displacement divided by 0.5 s |
+| `max_acceleration_mps2` | 10.0 | Vector acceleration from position differences and stored velocities |
+| `max_velocity_error_mps` | 5.0 | Displacement-derived velocity minus the mean of the two endpoint velocities |
+
+Override individual limits in the scenario YAML, for example:
+
+```yaml
+motion_validation:
+  max_velocity_error_mps: 3.0
+```
+
+Limits must be finite positive numbers. They are initial rejection
+thresholds, not calibrated guarantees of physical realism. Review rejection
+rates and retained trajectories on real generation runs before release.
+Use a new `scenario_name`: existing staging files are skipped and are not
+revalidated by publishing them again.
+
+Implementation: [motion_validation.py](../projects/BWM/scripts/generation_general/utils/motion_validation.py).
+
 ### Stage 4: Trajectory Valid Points
 
 Before computing metrics for an agent, the pipeline counts its valid
@@ -393,7 +460,8 @@ trajectory points:
 
 Zero valid points cause rejection at the final gate. The `0.1` fallback
 for 1–2 points satisfies the current `> 0` acceptance threshold, so these
-short trajectories can pass this gate.
+short trajectories can pass this metric gate in isolation. Newly generated
+controlled tracks must first pass the complete-track motion validation above.
 
 Implementation: `calculate_metrics_for_agent_from_sd()` in
 [example_usage.py](../projects/BWM/scripts/generation_general/post_processor/eval_metric/example_usage.py).
@@ -454,7 +522,8 @@ Implementation: `StandaloneMetricsCalculator` in
 ### Stage 7: Final Acceptance
 
 The pipeline checks ego and the controlled agents returned by the
-generation task. Each checked agent must satisfy **NC > 0 and DAC > 0**.
+generation task after the motion gate. Each checked agent must satisfy
+**NC > 0 and DAC > 0**.
 Checks stop at the first failure, and the entire candidate is discarded.
 Passing agents receive `metric_check_passed=True` in their metadata.
 Requested agents absent from `object_track` are skipped with a warning.

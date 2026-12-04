@@ -12,6 +12,8 @@ import numpy as np
 from nuplan_extent.planning.training.preprocessing.features.scene_tensor import SceneTensor, decode_scene_tensor, encode_scene_tensor, unnormalize_roadgraph
 from processors.data_converter import SceneTensorWrapper
 from utils.nuplan_utils import is_vehicle_moving
+from utils.config_loader import resolve_motion_limits
+from utils.motion_validation import validate_generated_motion
 
 def unsqueeze(features: Dict):
     """
@@ -102,121 +104,94 @@ def filter_nearby_vehicles(scene_tensor_features, dynamic_vehicle_indices):
     
     return nearby_vehicles
 
-def get_goal_point(example_traj, rg, validity):
-    example_traj = decode_scene_tensor(example_traj)
-    rg = unnormalize_roadgraph(rg)[:,::2,:2]
-    valid_map_lines = abs(rg).sum(dim=(1, 2)) > 0
-    rg = rg[valid_map_lines].double()
+MAP_FEATURE_NAMES = ("LANE", "LANE_CONNECTOR", "STOP_LINE", "CROSSWALK")
 
-    if rg.size(0) == 0:
-        ego_traj, attack_traj = example_traj[0], example_traj[1]
-        attack_valid_mask = validity[1, :] 
-        valid_timesteps = torch.nonzero(attack_valid_mask > 0.5).squeeze(-1)
-        
-        if len(valid_timesteps) == 0:
-            last_valid_idx = 4
-        else:
-            last_valid_idx = valid_timesteps[-1].item()
-        
-        fallback_goal = torch.tensor([
-            attack_traj[last_valid_idx, 0],  
-            attack_traj[last_valid_idx, 1],  
-            attack_traj[last_valid_idx, 2],  
-            attack_traj[last_valid_idx, 3], 
-            attack_traj[last_valid_idx, 4],  
-            attack_traj[last_valid_idx, 5],  
-            attack_traj[last_valid_idx, 6],  
-            attack_traj[last_valid_idx, 7]  
-        ], dtype=torch.float32).to(example_traj.device)
-        return encode_scene_tensor(fallback_goal), 0
-    
-    ego_traj, attack_traj = example_traj[0], example_traj[1]
 
-    trajectory_tensor = attack_traj
-    positions_tensor = rg #[num_traj, num_points, 2]
+def get_goal_point(example_traj, rg, validity, road_graph_validity,
+                   map_feature_names=MAP_FEATURE_NAMES):
+    """Sample a forward, direction-compatible lane goal for the 2 Hz horizon.
 
-    fifth_point = trajectory_tensor[4, :2]
-    yaw_cos = trajectory_tensor[4, 2]
-    yaw_sin = trajectory_tensor[4, 3]
+    This is a geometric feasibility screen. The downstream dynamics optimizer
+    must still solve successfully; this screen does not prove route connectivity.
+    No suitable goal returns (None, 0), so callers can skip inference.
+    """
+    trajectories = decode_scene_tensor(example_traj)
+    attack = trajectories[1]
+    if (attack.shape[0] <= 5 or not (validity[1, :5] > 0.5).all()
+            or not torch.isfinite(attack[:5]).all()):
+        return None, 0
+    current = attack[4]
+    speed = torch.linalg.vector_norm(current[4:6])
+    if speed <= 0.1 or (current[6:8] <= 0).any():
+        return None, 0
+    horizon = (attack.shape[0] - 5) * 0.5
+    current_heading = torch.atan2(current[3], current[2])
 
-    velocity = ((trajectory_tensor[4,0]-trajectory_tensor[0,0])**2 + (trajectory_tensor[4,1]-trajectory_tensor[0,1])**2)**0.5/2
-    inner_radius = torch.abs(velocity) * 7
-    outer_radius = torch.abs(velocity) * 9
-    angle = np.deg2rad(30)
-    start_angle = torch.atan2(yaw_sin, yaw_cos) - angle / 2
-    end_angle = start_angle + angle
+    def feasible(position, heading):
+        displacement = position - current[:2]
+        distance = torch.linalg.vector_norm(displacement, dim=-1)
+        bearing = torch.atan2(displacement[..., 1], displacement[..., 0])
 
-    dx = positions_tensor[:, :, 0] - fifth_point[0]
-    dy = positions_tensor[:, :, 1] - fifth_point[1]
-    distances = torch.sqrt(dx**2 + dy**2)
-    angles = torch.atan2(dy, dx)
+        def angle_difference(a, b):
+            return torch.atan2(torch.sin(a - b), torch.cos(a - b)).abs()
 
-    inside_sector = (angles >= start_angle) & (angles <= end_angle) & (distances >= inner_radius) & (distances <= outer_radius)
-    traj_idx = inside_sector.any(dim=1)
-    random_true_index = traj_idx[torch.randint(0, len(traj_idx), (1,))]
+        return (
+            torch.isfinite(position).all(dim=-1) & torch.isfinite(heading)
+            & (distance >= speed * max(horizon - 1.0, 0.0))
+            & (distance <= speed * (horizon + 1.0))
+            & (angle_difference(bearing, current_heading) <= np.deg2rad(15))
+            & (angle_difference(heading, current_heading) <= np.deg2rad(60))
+            & (angle_difference(heading, bearing) <= np.deg2rad(60))
+        )
 
-    true_indices = torch.nonzero(inside_sector)
-    if true_indices.size(0) == 0:
-        valid = 0
-        # Find the last valid timestep of the attacking vehicle.
-        attack_valid_mask = validity[1, :] 
-        valid_timesteps = torch.nonzero(attack_valid_mask > 0.5).squeeze(-1)
-        
-        if len(valid_timesteps) == 0:
-            last_valid_idx = 4
-        else:
-            # Use the last valid timestep.
-            last_valid_idx = valid_timesteps[-1].item()
-        
-        # Build the fallback goal from the trajectory at the last valid timestep.
-        fallback_goal = torch.tensor([
-            attack_traj[last_valid_idx, 0],  
-            attack_traj[last_valid_idx, 1],  
-            attack_traj[last_valid_idx, 2],  
-            attack_traj[last_valid_idx, 3], 
-            attack_traj[last_valid_idx, 4],  
-            attack_traj[last_valid_idx, 5],  
-            attack_traj[last_valid_idx, 6],  
-            attack_traj[last_valid_idx, 7]  
-        ], dtype=torch.float32).to(example_traj.device)
-        return encode_scene_tensor(fallback_goal), valid
+    # Clone because unnormalize_roadgraph modifies coordinates in place.
+    road = unnormalize_roadgraph(rg.clone())
+    if road.shape[1] < 2:
+        return None, 0
+    point_valid = (road_graph_validity[..., :2] > 0.5).all(dim=-1)
+    point_valid &= torch.isfinite(road[..., :2]).all(dim=-1)
+    lane_point = torch.zeros_like(point_valid)
+    for name in ("LANE", "LANE_CONNECTOR"):
+        if name in map_feature_names:
+            channel = 2 + list(map_feature_names).index(name)
+            lane_point |= ((road[..., channel] > 0.5)
+                           & (road_graph_validity[..., channel] > 0.5))
+    point_valid &= lane_point
+    xy = road[..., :2]
+    segment = xy[:, 1:] - xy[:, :-1]
+    segment_valid = point_valid[:, 1:] & point_valid[:, :-1]
+    segment_valid &= torch.linalg.vector_norm(segment, dim=-1) > 1e-6
+    # Use the next segment at each point and the previous one at the last point.
+    tangent = torch.cat((segment, segment[:, -1:]), dim=1)
+    tangent_valid = torch.cat((segment_valid, segment_valid[:, -1:]), dim=1)
+    heading = torch.atan2(tangent[..., 1], tangent[..., 0])
+    eligible = point_valid & tangent_valid & feasible(xy, heading)
+    indices = torch.nonzero(eligible, as_tuple=False)
+    if len(indices) == 0:
+        return None, 0
+    selected = indices[torch.randint(len(indices), (), device=indices.device)]
+    line, point = selected.tolist()
+    goal_position, goal_heading = xy[line, point], heading[line, point]
+    goal_kind = 1
 
-    random_index = true_indices[torch.randint(0, true_indices.size(0), (1,))].squeeze()
+    # Preserve the optional ego-endpoint attack only when it passes the same
+    # screen and lies near an eligible lane point with compatible direction.
+    ego_goal = trajectories[0, -1]
+    ego_heading = torch.atan2(ego_goal[3], ego_goal[2])
+    if (validity[0, -1] > 0.5 and torch.isfinite(ego_goal).all()
+            and feasible(ego_goal[:2], ego_heading)):
+        lane_distance = torch.linalg.vector_norm(xy - ego_goal[:2], dim=-1)
+        lane_angle = torch.atan2(torch.sin(heading - ego_heading),
+                                torch.cos(heading - ego_heading)).abs()
+        if ((eligible & (lane_distance <= 5.0) & (lane_angle <= np.deg2rad(60))).any()
+                and torch.rand((), device=road.device) < 0.5):
+            goal_position, goal_heading, goal_kind = ego_goal[:2], ego_heading, 2
 
-    route_idx, point_idx = random_index.tolist()
-    polyline = positions_tensor[route_idx]
-    goal_point = polyline[point_idx]
-    # Keep the sampled goal position; use a neighboring segment only for heading.
-    if len(polyline) > 1:
-        segment_start = min(point_idx, len(polyline) - 2)
-        tangent = polyline[segment_start + 1] - polyline[segment_start]
-        goal_angle = torch.atan2(tangent[1], tangent[0])
-    else:
-        goal_angle = torch.atan2(yaw_sin, yaw_cos)
-    angle_cos, angle_sin = torch.cos(goal_angle), torch.sin(goal_angle)
-    vx, vy = velocity*angle_cos, velocity*angle_sin
-    dim = attack_traj[0,-2:]
-
-    # ego_last_point
-    ego_last_point = ego_traj[-1]
-    dx = ego_last_point[0] - fifth_point[0]
-    dy = ego_last_point[1] - fifth_point[1]
-    distances = torch.sqrt(dx**2 + dy**2)
-    angles = torch.atan2(dy, dx)
-    is_in_sector = (angles >= start_angle) & (angles <= end_angle) & (distances >= inner_radius) & (distances <= outer_radius)
-    
-    if is_in_sector and torch.rand(1) < 0.5:
-        goal_point = ego_last_point[:2]
-        angle_cos, angle_sin = ego_last_point[2], ego_last_point[3]
-        vx, vy = velocity*angle_cos, velocity*angle_sin
-        valid = 2
-    else:
-        valid = 1
-        pass
-    
-    goal_tensor_data = torch.tensor([goal_point[0], goal_point[1], angle_cos, angle_sin, vx, vy, dim[0], dim[1]], dtype=torch.float32, device=example_traj.device)
-    goal_tensor = encode_scene_tensor(goal_tensor_data)
-    return goal_tensor, valid
+    goal = current.clone()
+    goal[:2] = goal_position
+    goal[2:4] = torch.stack((torch.cos(goal_heading), torch.sin(goal_heading)))
+    goal[4:6] = speed * goal[2:4]
+    return encode_scene_tensor(goal), goal_kind
 
 def create_goal_conditional_copy_mask(scene_tensor_wrapper):
     """
@@ -316,7 +291,7 @@ def create_goal_conditional_copy_mask(scene_tensor_wrapper):
         "scenario_valid": scenario_valid,
     }
 
-def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
+def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper, map_feature_names=MAP_FEATURE_NAMES):
     """
     Filter vehicles by motion and distance, then randomly select an attacker from the top-K candidates closest to the ego vehicle.
     """
@@ -350,40 +325,34 @@ def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
         }
         return infos
     
-    controlled_vehicles = filter_nearby_vehicles(scene_tensor_features, dynamic_vehicle_indices)
+    # Selection and ranking must use the same current frame and candidate set.
+    controlled_vehicles = [
+        idx for idx in filter_nearby_vehicles(scene_tensor_features, dynamic_vehicle_indices)
+        if (scene_tensor_features.validity[idx, :5] > 0.5).all()
+        and torch.isfinite(decoded_tensor[idx, :5]).all()
+    ]
     if not controlled_vehicles:
-        controlled_vehicles = []
+        print("Warning: No nearby controllable vehicles with complete history")
+        return {"task_mask": task_mask, "attack_agent_token": None, "scenario_valid": False}
 
-    if len(controlled_vehicles) == 0:
-        print("Warning: No controllable non-ego vehicles in the scene; generation failed")
-        task_mask[:, :5, :] = 1
-        scenario_valid = False
-        infos = {
-            "task_mask": task_mask,
-            "attack_agent_token": None,
-            "scenario_valid": scenario_valid
-        }
-        return infos
+    ego_pos = scene_tensor_features.tensor[0, 4, :2]
+    controlled_vehicles.sort(key=lambda idx: torch.linalg.vector_norm(
+        scene_tensor_features.tensor[idx, 4, :2] - ego_pos).item())
+    candidates = controlled_vehicles[:4]
+    closest_index = candidates[torch.randint(len(candidates), ()).item()]
 
-    ego_pos = scene_tensor_features.tensor[0, 0, :2]
-        
-    dynamic_distances = []
-    for idx in dynamic_vehicle_indices:
-        if scene_tensor_features.validity[idx, 0] > 0.5:
-            distance = torch.norm(scene_tensor_features.tensor[idx, 0, :2] - ego_pos).item()
-            dynamic_distances.append((distance, idx))
+    # Validate the goal before swapping or extending the chosen track.
+    goal_point, goal_point_valid = get_goal_point(
+        scene_tensor_features.tensor[[0, closest_index]].clone().float(),
+        scene_tensor_features.road_graph,
+        scene_tensor_features.validity[[0, closest_index]],
+        scene_tensor_features.road_graph_validity,
+        map_feature_names,
+    )
+    if goal_point_valid == 0:
+        print("Warning: No direction-compatible lane goal for the selected attack vehicle")
+        return {"task_mask": task_mask, "attack_agent_token": None, "scenario_valid": False}
 
-    if not dynamic_distances:
-        print("Warning: No dynamic vehicles are valid at the first timestep; using the first dynamic vehicle")
-        closest_index = dynamic_vehicle_indices[0]
-    else:
-        dynamic_distances.sort(key=lambda x: x[0])
-        k = min(4, len(dynamic_distances))
-        closest_dynamic_vehicles = [item[1] for item in dynamic_distances[:k]]
-        
-        count = torch.randint(0, len(closest_dynamic_vehicles), (1,)).item()
-        closest_index = closest_dynamic_vehicles[count]
-    
     attack_agent_token = scene_tensor_wrapper.idx2token[closest_index] if len(scene_tensor_wrapper.idx2token) > closest_index else None
     if closest_index != 1:
         temp_tensor = scene_tensor_features.tensor[1].clone()
@@ -405,13 +374,8 @@ def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
                 scene_tensor_wrapper.agent_type[1],
             )
 
-    goal_point, goal_point_valid = get_goal_point(
-        scene_tensor_features.tensor[:2, ...].clone().float(), 
-        scene_tensor_features.road_graph.clone().float(), 
-        scene_tensor_features.validity[:2, ...].clone().float()
-    )
     scene_tensor_features.tensor[1, -1, :] = goal_point
-    scene_tensor_features.validity[1, :] = 1
+    scene_tensor_features.validity[1, 5:] = 1
 
     task_mask[:, :5, :] = 1  
     task_mask[:2, -1] = 1   
@@ -427,7 +391,7 @@ def create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper):
 
     return infos
 
-def generate_new_scene_tensor_wrapper_from_wrapper_v2(scene_tensor_wrapper, model, task):
+def generate_new_scene_tensor_wrapper_from_wrapper_v2(scene_tensor_wrapper, model, task, motion_limits=None):
     """
     Take an existing scene_tensor_wrapper and use the task ("bp", "scene_gen", "intent_attack")
     to build the task_mask and generate a new scene_tensor_wrapper.
@@ -437,13 +401,15 @@ def generate_new_scene_tensor_wrapper_from_wrapper_v2(scene_tensor_wrapper, mode
                For goal_conditional_inpainting, return the new wrapper and the attacking vehicle's token.
                For other tasks, attack_agent_token is None.
     """
+    motion_limits = resolve_motion_limits(motion_limits)
     features = {"scene_tensor": scene_tensor_wrapper.scene_tensor}
     attack_agent_token = None
     
     if task == "goal_conditional_copy_with_noise":
         infos_dict = create_goal_conditional_copy_mask(scene_tensor_wrapper)
     elif task == "intent_attack_with_goal_selection":
-        infos_dict = create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper)
+        map_features = model.get_list_of_required_feature()[0]._map_features
+        infos_dict = create_intent_attack_with_goal_selection_mask(scene_tensor_wrapper, map_features)
     else:
         raise ValueError(f"Unknown task: {task}")
 
@@ -452,13 +418,29 @@ def generate_new_scene_tensor_wrapper_from_wrapper_v2(scene_tensor_wrapper, mode
     
     features["task_mask"] = infos_dict["task_mask"]
 
-    with torch.no_grad(), autocast(enabled=False):
-        model.eval()
-        predictions = model.forward_inference(unsqueeze(features))
-        model.train()
-    
-    # Follow the existing task logic.
-    predictions['scene_tensor'] = features['scene_tensor']
+    batched_features = unsqueeze(features)
+    was_training = model.training
+    try:
+        with torch.no_grad(), autocast(enabled=False):
+            model.eval()
+            predictions = model.forward_inference(batched_features)
+    finally:
+        model.train(was_training)
+
+    # Check native rear-axle ego / center agent states, avoiding export offsets.
+    reason = validate_generated_motion(
+        decode_scene_tensor(predictions["sampled_tensor"][0]).detach().cpu().numpy(),
+        features["scene_tensor"].validity.detach().cpu().numpy(),
+        features["task_mask"].detach().cpu().numpy(),
+        motion_limits,
+    )
+    if reason is not None:
+        print(f"Rejected generated motion: {reason}")
+        return scene_tensor_wrapper, {"scenario_valid": False,
+                                     "attack_agent_token": infos_dict["attack_agent_token"],
+                                     "rejection_reason": reason}
+
+    predictions['scene_tensor'] = batched_features['scene_tensor']
     predictions['scene_tensor'].tensor = predictions['sampled_tensor']
     predictions = squeeze(predictions)
     

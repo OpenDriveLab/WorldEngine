@@ -41,6 +41,30 @@ def log(t, eps=1e-20):
 
 ModelPrediction = namedtuple("ModelPrediction", ["pred_noise", "pred_x_start", "model_out"])
 
+
+class TrajectoryOptimizationError(RuntimeError):
+    """A candidate must not be saved after its dynamics optimization fails."""
+
+
+def solve_trajectory(solver, stage, **kwargs):
+    """Expose solver failures to the generation loop instead of returning input."""
+    try:
+        solution = solver(**kwargs)
+        stats = solver.stats()
+        if not stats.get("success", False):
+            raise TrajectoryOptimizationError(
+                f"{stage} optimization failed: {stats.get('return_status', 'unknown status')}"
+            )
+        result = solution['x'].full().flatten()
+        if not np.isfinite(result).all():
+            raise TrajectoryOptimizationError(f"{stage} optimization returned non-finite states")
+        return result
+    except TrajectoryOptimizationError:
+        raise
+    except RuntimeError as error:
+        raise TrajectoryOptimizationError(f"{stage} optimization raised: {error}") from error
+
+
 def visualize_trajectories(trajectories, mask, map_tensor,num, save_path="trajectories.png"):
     import numpy as np
     import matplotlib.pyplot as plt
@@ -611,6 +635,8 @@ class simpleDiffusion(nn.Module):
             v_static_thresh=1.0,
             angle_thresh=np.deg2rad(60)
     ):
+        if not np.any(np.asarray(valid_i, dtype=bool) & ~keep_i.any(axis=1)):
+            return z_i_pred.copy()
         T = z_i_pred.shape[0]
         ratio = int(dt / dt_opt)
         T_opt = (T - 1) * ratio + 1
@@ -867,12 +893,9 @@ class simpleDiffusion(nn.Module):
             elif key[0] == 'u':
                 w0[sl] = [0.0, 0.0]
 
-        sol = solver(x0=w0, lbx=lbx, ubx=ubx, lbg=lbg, ubg=ubg)
-        w_opt = sol['x'].full().flatten()
-
-        stats = solver.stats()
-        if not stats['success']:
-            return z_i_pred.copy()
+        w_opt = solve_trajectory(
+            solver, "collision", x0=w0, lbx=lbx, ubx=ubx, lbg=lbg, ubg=ubg,
+        )
 
         z_opt = z_i_pred.copy()
         for t in orig_valid:
@@ -1136,7 +1159,7 @@ class simpleDiffusion(nn.Module):
                                                  route=None,
                                                  heading_weight=100.0,
                                                  ):
-        if not valid_mask_agent.any():
+        if not np.any(np.asarray(valid_mask_agent, dtype=bool) & ~keep_mask_agent.any(axis=1)):
             return z_agent
 
         T = z_agent.shape[0]
@@ -1319,13 +1342,10 @@ class simpleDiffusion(nn.Module):
             phi_interp = (1 - alpha) * phi_seq[i0] + alpha * phi_seq[i1]
             w0[sl] = [x_interp[0], x_interp[1], phi_interp, v_interp]
 
-        sol = solver(x0=w0, lbx=lbx, ubx=ubx, lbg=lbg, ubg=ubg)
-        w_opt = sol['x'].full().flatten()
-
-        stats = solver.stats()
+        w_opt = solve_trajectory(
+            solver, "dynamics", x0=w0, lbx=lbx, ubx=ubx, lbg=lbg, ubg=ubg,
+        )
         z_opt = z_agent.copy()
-        if not stats['success']:
-            return z_opt
 
         for torig in range(T):
             if not valid_mask_agent[torig]:

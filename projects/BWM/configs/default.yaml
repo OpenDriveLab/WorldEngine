@@ -18,6 +18,13 @@ generation:
 save_scenario_description: true
 world_engine_compatible: true
 
+# Provisional motion gates; revalidate on generated data before release.
+# BWM uses a fixed 0.5 s interval. These checks include the fixed goal boundary.
+motion_validation:
+  max_speed_mps: 45.0
+  max_acceleration_mps2: 10.0
+  max_velocity_error_mps: 5.0
+
 model:
   _target_: nuplan_extent.planning.training.modeling.models.nexus_with_opt.Nexus
   _convert_: all

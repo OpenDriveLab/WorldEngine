@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -37,8 +38,31 @@ GENERATION_TASKS = (
     "intent_attack_with_goal_selection",
 )
 
+# Provisional rejection thresholds, not calibrated quality guarantees.
+DEFAULT_MOTION_LIMITS = {
+    "max_speed_mps": 45.0,
+    "max_acceleration_mps2": 10.0,
+    "max_velocity_error_mps": 5.0,
+}
+
 class ConfigError(ValueError):
     """Raised when BWM configuration composition is invalid."""
+
+
+def resolve_motion_limits(settings=None):
+    """Merge and validate the optional motion-validation overrides."""
+    if settings is None:
+        settings = {}
+    if not isinstance(settings, (dict, DictConfig)):
+        raise ConfigError("motion_validation must be a mapping")
+    unknown = set(settings) - set(DEFAULT_MOTION_LIMITS)
+    if unknown:
+        raise ConfigError("Unknown motion_validation settings: " + ", ".join(sorted(unknown)))
+    limits = {**DEFAULT_MOTION_LIMITS, **settings}
+    for key, value in limits.items():
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ConfigError(f"motion_validation.{key} must be a finite positive number")
+    return limits
 
 
 class LoadedGenerationConfig(NamedTuple):
@@ -95,6 +119,7 @@ def validate_runtime_paths(cfg: DictConfig) -> None:
 
 def validate_generation_settings(cfg: DictConfig) -> None:
     """Check generation controls before loading the model or creating outputs."""
+    resolve_motion_limits(cfg.get("motion_validation", {}))
     if "max_iterations" in cfg:
         raise ConfigError("Use generation.tasks.<task>.max_attempts for generation budgets")
     if "worker" in cfg:
