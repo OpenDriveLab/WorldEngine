@@ -37,6 +37,7 @@
   - [Deep Dive by Module](#deep-dive-by-module)
     - [SimEngine - Photorealistic Closed-Loop Simulation](#simengine---photorealistic-closed-loop-simulation)
     - [AlgEngine - End-to-End Model Training \& Fine-Tuning](#algengine---end-to-end-model-training--fine-tuning)
+    - [Behavior World Model (BWM)](#behavior-world-model-bwm)
     - [Scene Reconstruction - 3D Gaussian Splatting-based method, MTGS](#scene-reconstruction---3d-gaussian-splatting-based-method-mtgs)
 - [Citation](#citation)
 - [Contributing](#contributing)
@@ -138,13 +139,14 @@ Zero disengagements in 200 km on-road testing on a mass-produced ADAS platform.
 
 ## System Architecture
 
-WorldEngine consists of two tightly coupled subsystems:
+WorldEngine consists of three tightly coupled core modules:
 
 
 | Module | Function | Core Technology |
 |--------|----------|----------------|
-| **[SimEngine](docs/WE_simulation.md)** | Closed-loop simulation with ego & agents | Hydra, Ray, rendering |
-| **[AlgEngine](docs/AlgEngine.md)** | End-to-end model training & evaluation | MMDetection3D, UniAD/VADv2/HydraMDP |
+| **[SimEngine](docs/simengine_usage.md)** | Closed-loop simulation with ego & agents | Hydra, Ray, rendering |
+| **[AlgEngine](docs/algengine_usage.md)** | End-to-end model training & evaluation | MMDetection3D, UniAD/VADv2/HydraMDP |
+| **[Behavior World Model](docs/bwm_usage.md)** | Behavior-driven scenario generation and publication | PyTorch, diffusion modeling, Hydra |
 
 
 ## Roadmap
@@ -157,7 +159,7 @@ WorldEngine consists of two tightly coupled subsystems:
 - [x] Open-source release (code, data, early pre-trained models)
 - [x] arXiv preprint
 - [x] Stable pre-trained models
-- [ ] Behavior World Model integration
+- [x] Behavior World Model integration
 
 
 ## Getting Started
@@ -168,15 +170,16 @@ WorldEngine provides comprehensive guides for each stage of your workflow:
 
 | Guide | Purpose | Key Topics |
 |-------|---------|------------|
-| **[Installation](docs/installation.md)** | Set up both conda environments | Two-environment setup (simengine + algengine), dependencies, troubleshooting |
+| **[Installation](docs/installation.md)** | Set up module environments | SimEngine, AlgEngine, and BWM environments, dependencies, troubleshooting |
 | **[Data Organization](docs/data_organization.md)** | Prepare datasets and checkpoints | Data structure, Hugging Face/ModelScope downloads, symlinks |
 | **[Quick Start](docs/quick_start.md)** | Run your first experiment in 5 min | Quick test tutorial, understanding results, complete pipeline |
 | **[SimEngine Usage](docs/simengine_usage.md)** | Master closed-loop simulation | Rollout scripts, distributed testing, configuration, metrics |
 | **[AlgEngine Usage](docs/algengine_usage.md)** | Train and fine-tune models | Training from scratch, evaluation, rare case extraction, RL fine-tuning |
+| **[BWM Usage](docs/bwm_usage.md)** | Generate augmented scenarios | Layered config, inference, quality gates, SimEngine publication |
 
 ### Installation
 
-WorldEngine requires **two separate conda environments** due to different Python requirements.
+WorldEngine uses **three separate conda environments** for SimEngine, AlgEngine, and BWM.
 
 **Full installation guide:** [docs/installation.md](docs/installation.md)
 
@@ -230,6 +233,18 @@ Learn how to train models, extract rare cases, and fine-tune:
 - **Multi-GPU training** with distributed data parallel
 
 **[AlgEngine Usage Guide](docs/algengine_usage.md)**
+
+#### Behavior World Model (BWM)
+
+Generate behaviorally varied scenarios from selected nuPlan scenes and
+publish them for SimEngine:
+
+- **Layered configuration** shared with AlgEngine SceneFilter selections
+- **Pre-trained inference** in the dedicated `bwm` environment
+- **Quality-gated generation** using trajectory, collision, and drivable-area checks
+- **Atomic publication** to `data/sim_engine/scenarios/augmented/`
+
+**[BWM Usage Guide](docs/bwm_usage.md)**
 
 #### Scene Reconstruction - 3D Gaussian Splatting-based method, MTGS
 

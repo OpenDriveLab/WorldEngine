@@ -1,0 +1,10 @@
+# Layered BWM scenario configuration. Generation settings are inherited from
+# projects/BWM/configs/default.yaml.
+
+scenario_name: navtrain_50pct_ep_1pct
+
+# This key currently selects the DigitalTwin asset corpus used by the pipeline.
+data_type: navtrain_ep_per1
+
+# Scene membership is owned by AlgEngine's SceneFilter config.
+scene_filter_path: projects/AlgEngine/configs/navsim_splits/navtrain_split/e2e_vadv2_50pct_rare/navtrain_50pct_ep_1pct.yaml

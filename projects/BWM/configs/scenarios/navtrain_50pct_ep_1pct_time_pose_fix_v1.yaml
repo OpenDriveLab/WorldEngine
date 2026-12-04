@@ -1,0 +1,5 @@
+# Regenerate the existing selection after the time and ego-pose corrections.
+# Keep a separate output directory so previous staging files are not reused.
+scenario_name: navtrain_50pct_ep_1pct_time_pose_fix_v1
+data_type: navtrain_ep_per1
+scene_filter_path: projects/AlgEngine/configs/navsim_splits/navtrain_split/e2e_vadv2_50pct_rare/navtrain_50pct_ep_1pct.yaml

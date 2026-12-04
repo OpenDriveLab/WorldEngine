@@ -1,0 +1,130 @@
+# Shared defaults for BWM scenario generation.
+# Runtime inputs are relative to the WorldEngine repository root.
+
+output_dir: projects/BWM/outputs/${scenario_name}
+log_dir: projects/BWM/logs
+publish_root: data/sim_engine/scenarios/augmented
+# Per-base-scene budgets. Each task stops at either limit; zero skips a task.
+generation:
+  tasks:
+    goal_conditional_copy_with_noise:
+      max_attempts: 30
+      max_success: 7
+    intent_attack_with_goal_selection:
+      max_attempts: 20
+      max_success: 3
+
+# Controls final scene PKLs only; metrics and visualizations still run.
+save_scenario_description: true
+world_engine_compatible: true
+
+# Provisional motion gates; revalidate on generated data before release.
+# BWM uses a fixed 0.5 s interval. These checks include the fixed goal boundary.
+motion_validation:
+  max_speed_mps: 45.0
+  max_acceleration_mps2: 10.0
+  max_velocity_error_mps: 5.0
+
+model:
+  _target_: nuplan_extent.planning.training.modeling.models.nexus_with_opt.Nexus
+  _convert_: all
+  diffuser:
+    _target_: nuplan_extent.planning.training.modeling.models.diffusion.scenediffusion_with_opt.simpleDiffusion
+    _convert_: all
+    pred_param: v
+    schedule: shifted_cosine
+    steps: 32
+    model:
+      _target_: nuplan_extent.planning.training.modeling.models.diffusion.models.diffusion.Nexus
+      _convert_: all
+      nblocks: 4
+      hidden_dim: 256
+      scene_tensor_dim: 8
+  global_encoder:
+    _target_: nuplan_extent.planning.training.modeling.models.encoders.perciever_context_encoder.PercieverEncoder
+    _convert_: all
+    num_latents: 128
+    latent_dim: 256
+    input_dim: 7
+    num_blocks: 2
+  render:
+    _target_: nuplan_extent.planning.training.modeling.models.renders.gump_render.GUMPRender
+    _convert_: all
+  postprocessor:
+    _target_: nuplan_extent.planning.training.modeling.models.post_processors.gump_naive_planner.GUMPNaivePlanner
+    _convert_: all
+  future_trajectory_sampling:
+    _target_: nuplan.planning.simulation.trajectory.trajectory_sampling.TrajectorySampling
+    _convert_: all
+    num_poses: 8
+    time_horizon: 4.0
+  feature_builders:
+    - _target_: nuplan_extent.planning.training.preprocessing.feature_builders.nexus_feature_builder.NexusFeatureBuilder
+      _convert_: all
+      agent_features:
+        - VEHICLE
+        - PEDESTRIAN
+        - BICYCLE
+      radius: 100.0
+      longitudinal_offset: 0.0
+      past_time_horizon: 2.0
+      past_num_steps: 4
+      future_time_horizon: 8.0
+      future_num_steps: 16
+      num_max_agents:
+        - 128
+        - 64
+        - 32
+      map_features:
+        - LANE
+        - LANE_CONNECTOR
+        - STOP_LINE
+        - CROSSWALK
+      map_num_points_polylines: 21
+      map_dim_points_polyline: 7
+      map_num_max_polylines: 128
+  target_builders:
+    - _target_: nuplan_extent.planning.training.preprocessing.feature_builders.ego_trajectory_with_past_target_builder.EgoTrajectoryWithPastTargetBuilder
+      _convert_: all
+      future_trajectory_sampling:
+        _target_: nuplan.planning.simulation.trajectory.trajectory_sampling.TrajectorySampling
+        _convert_: all
+        num_poses: 8
+        time_horizon: 4.0
+  num_paralell_scenario: 1
+  downstream_task: scenario_extrapolation
+
+checkpoint: data/alg_engine/ckpts/nuplan.ckpt
+digitaltwin_data_root: data/sim_engine/assets/navtrain/assets
+openscene_data_root: data/raw/openscene-v1.1
+
+# BWM temporal settings. SceneFilter temporal fields are intentionally ignored.
+num_history_frames: 4
+num_future_frames: 16
+
+scenario_builder:
+  _target_: nuplan.planning.scenario_builder.nuplan_db.nuplan_scenario_builder.NuPlanScenarioBuilder
+  _convert_: all
+  data_root: data/raw/nuplan/dataset/nuplan-v1.1/trainval
+  map_root: data/raw/nuplan/dataset/maps
+  sensor_root: data/raw/nuplan/dataset/nuplan-v1.1/sensor_blobs
+  db_files: null
+  map_version: nuplan-maps-v1.0
+  include_cameras: false
+  max_workers: null
+  verbose: false
+  vehicle_parameters:
+    _target_: nuplan.common.actor_state.vehicle_parameters.VehicleParameters
+    _convert_: all
+    width: 2.297
+    front_length: 4.049
+    rear_length: 1.127
+    cog_position_from_rear_axle: 1.67
+    height: 1.777
+    wheel_base: 3.089
+    vehicle_name: pacifica
+    vehicle_type: gen1
+  scenario_mapping:
+    _target_: nuplan.planning.scenario_builder.nuplan_db.nuplan_scenario_utils.ScenarioMapping
+    _convert_: all
+    subsample_ratio_override: 0.5

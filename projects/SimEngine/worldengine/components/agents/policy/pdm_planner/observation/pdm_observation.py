@@ -70,6 +70,9 @@ class PDMObservation:
         # lazy loaded (during update)
         self._occupancy_maps: Optional[List[PDMOccupancyMap]] = None
         self._object_manager: Optional[PDMObjectManager] = None
+        # Replay objects share the sampling grid of the occupancy maps. None
+        # denotes constant-velocity prediction from a single observation.
+        self._tracked_objects_by_sample: Optional[List[Dict[str, TrackedObject]]] = None
 
         self._initialized: bool = False
 
@@ -79,13 +82,29 @@ class PDMObservation:
         :param time_idx: index for future simulation iterations [10Hz]
         :return: occupancy map
         """
+        return self._occupancy_maps[self._get_local_idx(time_idx)]
+
+    def _get_local_idx(self, time_idx: int) -> int:
+        """Resolve the common sampling index for geometry and object state."""
         assert self._initialized, "PDMObservation: Has not been updated yet!"
         assert (
             0 <= time_idx < len(self._global_to_local_idcs)
         ), f"PDMObservation: index {time_idx} out of range!"
 
-        local_idx = self._global_to_local_idcs[time_idx]
-        return self._occupancy_maps[local_idx]
+        return self._global_to_local_idcs[time_idx]
+
+    def get_tracked_object(self, time_idx: int, token: str) -> TrackedObject:
+        """Return the object used to classify contact at the requested sample.
+
+        Replay returns the object from the same frame as ``self[time_idx]``.
+        Prediction keeps the initial velocity and heading under its constant-
+        velocity model; callers must use ``self[time_idx][token]`` for position.
+        Missing replay objects raise KeyError instead of using another frame.
+        """
+        local_idx = self._get_local_idx(time_idx)
+        if self._tracked_objects_by_sample is not None:
+            return self._tracked_objects_by_sample[local_idx][token]
+        return self._unique_objects[token]
 
     @property
     def collided_track_ids(self) -> List[str]:
@@ -107,7 +126,8 @@ class PDMObservation:
     @property
     def unique_objects(self) -> Dict[str, TrackedObject]:
         """
-        Getter for unique tracked objects
+        Getter for initial/first-seen tracked objects, not time-aligned state.
+        Use get_tracked_object() to classify contact in a replay sequence.
         :return: dictionary of tokens, tracked objects
         """
         assert self._initialized, "PDMObservation: Has not been updated yet!"
@@ -138,6 +158,12 @@ class PDMObservation:
         :param map_api: map object of nuPlan
         """
 
+        self._initialized = False
+        self._tracked_objects_by_sample = None
+        self._global_to_local_idcs = [
+            idx // self._observation_sample_res
+            for idx in range(self._observation_samples + self._observation_sample_res)
+        ]
         self._occupancy_maps: List[PDMOccupancyMap] = []
         self._object_manager = self._get_object_manager(ego_state, observation)
 
@@ -302,7 +328,9 @@ class PDMObservation:
         By default, it uses the existing `_occupancy_maps_tl` if `_occupancy_maps_tl` is not `None`.
 
         Args:
-            detection_tracks: List of detection tracks.
+            detection_tracks: Consecutive frames at the trajectory sampling interval,
+                starting at time index zero. Unlike predicted occupancy maps, these
+                frames are not subsampled by observation_sample_res.
             traffic_light_data: Optional traffic light data corresponding to detection tracks.
             route_lane_dict: Optional mapping of route lanes to lane graph edge objects.
             compute_traffic_light_data: If 'True', the traffic light data provided in parameter 'traffic_light_data'
@@ -319,7 +347,9 @@ class PDMObservation:
                     - If `_occupancy_maps_tl` is available, extract traffic light tokens and polygons from it for the current detection track.
             3. Append the extracted tokens and polygons (from either source) to the current track's occupancy map.
         """
+        self._initialized = False
         occupancy_maps = []
+        tracked_objects_by_sample = []
         occupancy_maps_tl = (
             [] if compute_traffic_light_data else self._occupancy_maps_tl
         )
@@ -327,10 +357,12 @@ class PDMObservation:
 
         for idx, detection_track in enumerate(detection_tracks):
             tokens, polygons = [], []
+            frame_objects = {}
             for tracked_object in detection_track.tracked_objects:
                 token, polygon = tracked_object.track_token, tracked_object.box.geometry
                 tokens.append(token)
                 polygons.append(polygon)
+                frame_objects[token] = tracked_object
 
                 if token not in unique_objects.keys():
                     unique_objects[token] = tracked_object
@@ -382,6 +414,7 @@ class PDMObservation:
 
             occupancy_map = PDMOccupancyMap(tokens, polygons)
             occupancy_maps.append(occupancy_map)
+            tracked_objects_by_sample.append(frame_objects)
 
         # Validate occupancy_maps length
         if len(occupancy_maps) != self._observation_samples + 1:
@@ -394,6 +427,8 @@ class PDMObservation:
         # Update class state
         self._detections_tracks = detection_tracks
         self._occupancy_maps: List[PDMOccupancyMap] = occupancy_maps
+        self._tracked_objects_by_sample = tracked_objects_by_sample
+        self._global_to_local_idcs = list(range(len(occupancy_maps)))
         self._occupancy_maps_tl = (
             occupancy_maps_tl  # Retain or update _occupancy_maps_tl
         )

@@ -1,6 +1,6 @@
 # Data Organization Guide
 
-This guide explains how to organize data for WorldEngine. The platform uses a modular data structure where each subsystem (AlgEngine, SimEngine) has its own data requirements while sharing common formats.
+This guide explains how to organize data for WorldEngine. The platform uses a modular data structure where AlgEngine, SimEngine, and BWM share common datasets and scenario formats.
 
 ## Quick Overview
 
@@ -12,7 +12,8 @@ WorldEngine/
 │   └── sim_engine/                # SimEngine-specific data
 ├── projects/
 │   ├── AlgEngine/                 # Algorithm training & evaluation
-│   └── SimEngine/                 # Closed-loop photorealistic simulation
+│   ├── SimEngine/                 # Closed-loop photorealistic simulation
+│   └── BWM/                       # Behavior world model inference
 ├── experiments/                   # Experiment outputs
 └── data_output/                   # Default data outputs dir
 ```
@@ -99,7 +100,7 @@ data/alg_engine/
 │   ├── meta_datas/
 │   └── pdms_pkl/
 │
-├── ckpts/                         # Pre-trained model checkpoints
+├── ckpts/                         # Pre-trained checkpoints shared with BWM
 │
 ├── pdms_cache/                    # Pre-computed PDM metrics cache
 │   ├── pdm_8192_gt_cache_navtrain.pkl
@@ -136,14 +137,40 @@ data/sim_engine/
     │
     └── augmented/                 # Augmented scenarios (from BWM)
         ├── navtrain_50pct_collision/
+        │   └── all_scenarios.pkl
         ├── navtrain_50pct_ep_1pct/
+        │   └── all_scenarios.pkl
         └── navtrain_50pct_offroad/
+            └── all_scenarios.pkl
 
 ```
 
 ---
 
-### 4. Experiments Output (`experiments/`)
+### 4. BWM Shared Inputs and Outputs
+
+BWM reuses the root WorldEngine data tree rather than introducing a separate
+module data root:
+
+```text
+data/
+├── alg_engine/ckpts/nuplan.ckpt
+├── raw/
+│   ├── nuplan/dataset/
+│   └── openscene-v1.1/
+└── sim_engine/
+    ├── assets/navtrain/assets/
+    └── scenarios/augmented/<scenario_name>/all_scenarios.pkl
+```
+
+Generation first writes reviewable staging artifacts under
+`projects/BWM/outputs/<scenario_name>/`. The explicit BWM publish command then
+validates and atomically writes the canonical SimEngine
+`all_scenarios.pkl`. See the [BWM Usage Guide](bwm_usage.md).
+
+---
+
+### 5. Experiments Output (`experiments/`)
 
 Generated experiment results and logs.
 

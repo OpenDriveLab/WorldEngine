@@ -5,7 +5,7 @@ This guide will help you run your first WorldEngine experiment in minutes. We'll
 ## Prerequisites
 
 Before starting, ensure you have:
-- ✅ Completed [Installation](installation.md) for both environments
+- ✅ Completed [Installation](installation.md) for the module environments you will use
 - ✅ Set up environment variables (`WORLDENGINE_ROOT`)
 - ✅ Downloaded pre-trained model checkpoint
 - ✅ Prepared scenario data (see [Data Organization](data_organization.md))
@@ -122,6 +122,7 @@ The quick test script calls `scripts/run_testing.sh` (or `run_ray_distributed_te
 For more details on the testing pipeline, see:
 - **[SimEngine Usage Guide](simengine_usage.md)** - Rollout and testing scripts
 - **[AlgEngine Usage Guide](algengine_usage.md)** - Model inference and evaluation
+- **[BWM Usage Guide](bwm_usage.md)** - Augmented scenario generation and publication
 
 ---
 
@@ -197,6 +198,17 @@ Learn how to:
 - Configure training hyperparameters
 
 👉 **[AlgEngine Usage Guide](algengine_usage.md)**
+
+### Behavior World Model - Scenario Generation
+
+Learn how to:
+
+- Validate a layered scenario configuration
+- Generate quality-gated scenario candidates
+- Publish `all_scenarios.pkl` for SimEngine
+- Diagnose staging and publication errors
+
+👉 **[BWM Usage Guide](bwm_usage.md)**
 
 ---
 
@@ -322,3 +334,4 @@ You've learned how to:
 **Next:** Choose your path:
 - 🎮 **Want to run more simulations?** → [SimEngine Usage Guide](simengine_usage.md)
 - 🧠 **Want to train/posttrain your own models?** → [AlgEngine Usage Guide](algengine_usage.md)
+- 🌍 **Want to generate augmented scenarios?** → [BWM Usage Guide](bwm_usage.md)
