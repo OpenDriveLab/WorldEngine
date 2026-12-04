@@ -371,7 +371,8 @@ class PDMScorer:
                     ]
                 )
 
-                tracked_object = self._observation.unique_objects[token]
+                # Match velocity/heading to the geometry at the contact sample.
+                tracked_object = self._observation.get_tracked_object(time_idx, token)
 
                 # classify collision
                 collision_type: CollisionType = get_collision_type(
