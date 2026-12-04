@@ -28,6 +28,11 @@ Then activate it:
 conda activate bwm
 ```
 
+Download the [BWM checkpoint](https://huggingface.co/datasets/OpenDriveLab/WorldEngine/blob/main/data/alg_engine/ckpts/nuplan.ckpt)
+to `data/alg_engine/ckpts/nuplan.ckpt` under the repository root.
+If you downloaded the WorldEngine dataset before this checkpoint was added,
+fetch this file separately; you do not need to download the full dataset again.
+
 BWM uses data shared with the other WorldEngine modules. The default
 configuration expects:
 
